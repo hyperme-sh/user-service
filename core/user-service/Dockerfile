@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
-FROM python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e AS build
+FROM python:3.13-alpine AS build
 WORKDIR /build
-COPY --from=ghcr.io/astral-sh/uv:0.11.26@sha256:3d868e555f8f1dbc324afa005066cd11e1053fc4743b9808ca8025283e65efa5 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.11.26 /uv /usr/local/bin/uv
 RUN apk add --no-cache git ca-certificates
 COPY core/user-service/pyproject.toml core/user-service/uv.lock core/user-service/LICENSE core/user-service/NOTICE ./
 COPY scripts/private-git-credential.py /usr/local/bin/private-git-credential
@@ -20,7 +20,7 @@ COPY .github/workflows/third-party-notices/ /opt/legal-supplements/
 COPY scripts/prepare_notices.py /opt/prepare_notices.py
 RUN /build/.venv/bin/python -I /opt/prepare_notices.py /opt/notices /opt/legal-supplements
 
-FROM python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e AS runtime
+FROM python:3.13-alpine AS runtime
 WORKDIR /app
 COPY --from=build /build/.venv /app/.venv
 COPY --from=build /opt/notices /usr/share/doc/user-service/third-party

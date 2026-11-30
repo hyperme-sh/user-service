@@ -319,3 +319,9 @@ The HTTP client uses separate identity/reader credentials, bounded responses and
 an overall deadline, refusing redirects and remote cleartext. Scheduled fixtures
 and reader-version comparisons belong to Infra's `user-consumers` lane. Installing
 this package does not enable a canary or production billing.
+
+## Container image selection
+
+Container builds and CI select images by version or channel tag. CI checks
+Dockerfiles, Compose files, and workflow image declarations for digest selectors.
+A resolved digest may be recorded as provenance.
