@@ -2,30 +2,23 @@
 
 from __future__ import annotations
 
-import os
-import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-import httpx
 from controlplane_db.models import UserWalletBinding
+from eth_utils import is_hex_address, to_checksum_address
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from auth_service.siwe import SiweError, checksum_address
+class WalletBindingError(ValueError):
+    """User rejected the address or its ownership."""
 
 
-@dataclass(frozen=True, slots=True)
-class SiweNonce:
-    nonce: str
-    issued_at: str
-    domain: str
-    uri: str
-    statement: str
-    version: str
-    chain_id: int
-    message: str
+def normalize_wallet_address(value: str) -> str:
+    if not is_hex_address(value):
+        raise WalletBindingError("wallet address is not a hex address")
+    return to_checksum_address(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,12 +29,6 @@ class WalletBinding:
     bound_at: datetime
 
 
-
-
-
-
-
-
 async def upsert_wallet_binding(
     session: AsyncSession,
     *,
@@ -49,13 +36,13 @@ async def upsert_wallet_binding(
     email: str | None,
     wallet_address: str,
 ) -> WalletBinding:
-    addr = checksum_address(wallet_address)
+    addr = normalize_wallet_address(wallet_address)
     taken = await session.execute(
         select(UserWalletBinding).where(UserWalletBinding.wallet_address == addr)
     )
     existing_addr = taken.scalar_one_or_none()
     if existing_addr is not None and existing_addr.keycloak_sub != keycloak_sub:
-        raise SiweError("wallet is already bound to another person")
+        raise WalletBindingError("wallet is already bound to another person")
 
     found = await session.execute(
         select(UserWalletBinding).where(UserWalletBinding.keycloak_sub == keycloak_sub)

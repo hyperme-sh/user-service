@@ -4,7 +4,7 @@ import json
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
-from user_service.identity_wallet_bind import upsert_wallet_binding
+from user_service.identity_wallet_bind import WalletBindingError, normalize_wallet_address, upsert_wallet_binding
 
 
 async def apply(session, *, command_id, subject, email, wallet_address):
@@ -22,7 +22,6 @@ async def apply(session, *, command_id, subject, email, wallet_address):
         return response(old['result'], command_id, payload)
     # Save a definitive business rejection too: a delayed retry must not become
     # a different decision after the conflicting address is subsequently freed.
-    from auth_service.siwe import SiweError
     try:
         async with session.begin_nested():
             binding = await upsert_wallet_binding(session, keycloak_sub=subject,
@@ -34,7 +33,7 @@ async def apply(session, *, command_id, subject, email, wallet_address):
         if constraint != 'uq_user_wallet_bindings_address':
             raise
         result = {'status': 'rejected', 'detail': 'Wallet binding was rejected'}
-    except SiweError:
+    except WalletBindingError:
         result = {'status': 'rejected', 'detail': 'Wallet binding was rejected'}
     result = json.loads(json.dumps(result, default=str))
     await session.execute(text('INSERT INTO user_wallet_commands(id,payload_hash,result) VALUES(:id,:hash,CAST(:result AS jsonb))'),
@@ -45,8 +44,7 @@ async def apply(session, *, command_id, subject, email, wallet_address):
 def response(result, command_id, payload):
     value = dict(result, command_id=str(command_id))
     if value['status'] == 'applied':
-        from auth_service.siwe import checksum_address
         value['binding'] = dict(keycloak_sub=payload['subject'], email=payload['email'],
-                                wallet_address=checksum_address(payload['wallet_address']),
+                                wallet_address=normalize_wallet_address(payload['wallet_address']),
                                 bound_at=value.pop('bound_at'))
     return value
