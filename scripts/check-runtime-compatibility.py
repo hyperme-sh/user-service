@@ -4,7 +4,7 @@ import re
 import subprocess
 import sys
 
-from runtime_baseline import baseline, require, version
+from runtime_baseline import require, version
 
 
 def equal_json(left, right):
@@ -84,7 +84,6 @@ def compatible_openapi(old, new):
 
 
 def openapi(image, repository, revision, *, run=subprocess.run):
-    run(["docker", "pull", image], check=True, capture_output=True, timeout=180)
     inspect = run(["docker", "image", "inspect", "--format", "{{json .Config.Labels}}", image],
                   check=True, capture_output=True, text=True, timeout=30)
     labels = json.loads(inspect.stdout)
@@ -95,7 +94,7 @@ def openapi(image, repository, revision, *, run=subprocess.run):
     require(source_matches and labels.get("org.opencontainers.image.revision") == revision,
             "The OCI image does not identify the expected source revision")
     code = "import json; from user_service.app import app; print(json.dumps(app.openapi()))"
-    exported = run(["docker", "run", "--rm", "--network", "none", "--read-only",
+    exported = run(["docker", "run", "--pull=never", "--rm", "--network", "none", "--read-only",
                     "--tmpfs", "/tmp:rw,nosuid,nodev,size=32m", "--cap-drop", "ALL",
                     "--security-opt", "no-new-privileges", "--entrypoint", "python",
                     image, "-I", "-B", "-c", code], check=True, capture_output=True, text=True, timeout=60)
@@ -116,14 +115,12 @@ def compare(previous, candidate, patch):
     require(compatible_openapi(previous, candidate), "The release changes an existing OpenAPI operation or schema")
 
 
-def main(repository, tag, revision, digest):
-    previous = baseline(repository, tag, revision, digest)
-    if previous is None:
+def main(repository, tag, revision, image, previous_tag, previous_revision, previous_image):
+    if not previous_tag:
         return
-    image = f"ghcr.io/{repository}/runtime"
-    previous_api = openapi(f"{image}@{previous['digest']}", repository, previous["revision"])
-    candidate_api = openapi(f"{image}@{digest}", repository, revision)
-    compare(previous_api, candidate_api, patch=version(previous["version"])[:2] == version(tag)[:2])
+    previous_api = openapi(previous_image, repository, previous_revision)
+    candidate_api = openapi(image, repository, revision)
+    compare(previous_api, candidate_api, patch=version(previous_tag)[:2] == version(tag)[:2])
 
 
 if __name__ == "__main__":
