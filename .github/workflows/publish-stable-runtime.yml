@@ -73,15 +73,19 @@ jobs:
                 .conclusion == "success")
               '
           }
-          qualified=$(verify_run "$QUALIFICATION_RUN" push main .github/workflows/service.yml)
-          qualification_attempt=$(jq -er .run_attempt <<<"$qualified")
+          verify_run "$QUALIFICATION_RUN" push main .github/workflows/service.yml >/dev/null
+          producer=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN/jobs?filter=all&per_page=100" |
+            jq -ecs '
+              [.[].jobs[] | select(.name == "service")] | max_by([.run_attempt, .id])
+              | select(.conclusion == "success" and
+                  any(.steps[]; .name == "Publish the qualified main runtime and record its digest" and .conclusion == "success"))
+            ')
+          qualification_attempt=$(jq -er '.run_attempt | select(type == "number" and . > 0)' <<< "$producer")
+          job=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$producer")
           qualified_tag="test-$tag_sha"
           if [[ "$qualification_attempt" != 1 ]]; then
             qualified_tag="$qualified_tag-$QUALIFICATION_RUN-$qualification_attempt"
           fi
-          job=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN/attempts/$qualification_attempt/jobs?per_page=100" |
-            jq -es '[.[].jobs[] | select(.name == "service" and .conclusion == "success" and
-              any(.steps[]; .name == "Publish the qualified main runtime and record its digest" and .conclusion == "success")) | .id] | select(length == 1) | .[0]')
           log_options=()
           if gh api --help | grep -F -- --allow-escape-sequences >/dev/null; then
             log_options+=(--allow-escape-sequences)
