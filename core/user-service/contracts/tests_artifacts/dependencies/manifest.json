@@ -7,7 +7,7 @@
       "dependency_revision": "v0.1.0",
       "artifact_revision": "35d3756651957d3ed5b94ea2b55b299cc3156dac",
       "wheel": "controlplane_db-0.1.0-py3-none-any.whl",
-      "sha256": "76937a8d76262a505fb83eca3d6cebe26db6372a24dca1f22477b196985b7abd",
+      "sha256": "e1a078d982c0775e260aeb5755d3182642769d8b8ec0c682dc4da220f2feec8c",
       "source_url": "https://github.com/hyperme-sh/controlplane-db/tree/35d3756651957d3ed5b94ea2b55b299cc3156dac",
       "build_command": "uv build --wheel <exact clean pinned git archive>",
       "delivery": "local_build_from_exact_clean_git_revision",

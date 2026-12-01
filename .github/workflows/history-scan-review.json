@@ -80,6 +80,46 @@
     "source_path": "controlplane_db/alembic/versions/20260925_0037_api_key_last_used.py"
   },
   {
+    "file": "83682107a7b0156cffe402dfbf951f4975531eac-67.txt",
+    "sha256": "1145dd2392d2fa7d41d8ac260762418d74a3af4bc9b9c3f92989959ab15b259c",
+    "rule": "generic-api-key",
+    "start": 242,
+    "end": 242,
+    "classification": "Verified package or migration source SHA256",
+    "source_object": "900196307b5d0bbd2a7c749aed8eb9f9e92d5fc7",
+    "source_path": "controlplane_db/alembic/versions/20250330_0002_keycloak_sub_nullable_password.py"
+  },
+  {
+    "file": "83682107a7b0156cffe402dfbf951f4975531eac-67.txt",
+    "sha256": "1145dd2392d2fa7d41d8ac260762418d74a3af4bc9b9c3f92989959ab15b259c",
+    "rule": "generic-api-key",
+    "start": 251,
+    "end": 251,
+    "classification": "Verified package or migration source SHA256",
+    "source_object": "900196307b5d0bbd2a7c749aed8eb9f9e92d5fc7",
+    "source_path": "controlplane_db/alembic/versions/20250330_0011_api_keys.py"
+  },
+  {
+    "file": "83682107a7b0156cffe402dfbf951f4975531eac-67.txt",
+    "sha256": "1145dd2392d2fa7d41d8ac260762418d74a3af4bc9b9c3f92989959ab15b259c",
+    "rule": "generic-api-key",
+    "start": 255,
+    "end": 255,
+    "classification": "Verified package or migration source SHA256",
+    "source_object": "900196307b5d0bbd2a7c749aed8eb9f9e92d5fc7",
+    "source_path": "controlplane_db/alembic/versions/20260907_0015_site_machine_tokens.py"
+  },
+  {
+    "file": "83682107a7b0156cffe402dfbf951f4975531eac-67.txt",
+    "sha256": "1145dd2392d2fa7d41d8ac260762418d74a3af4bc9b9c3f92989959ab15b259c",
+    "rule": "generic-api-key",
+    "start": 277,
+    "end": 277,
+    "classification": "Verified package or migration source SHA256",
+    "source_object": "900196307b5d0bbd2a7c749aed8eb9f9e92d5fc7",
+    "source_path": "controlplane_db/alembic/versions/20260925_0037_api_key_last_used.py"
+  },
+  {
     "file": "8405ab8edeba907e7b9aa24566c3816391948f58-68.txt",
     "sha256": "8c5144f807b3cc66e9cfaeda08befcc8a272c90092a961c26f911bffaa3158f4",
     "rule": "generic-api-key",
@@ -1277,6 +1317,26 @@
     "end": 22,
     "classification": "Ed25519PrivateKey type annotation with no assigned value",
     "source_object": "3a27b291c936385f922db75e5201bf78a6263b3e",
+    "source_path": "api/infrastructure/security/media_allocation_settings.py"
+  },
+  {
+    "file": "7fbb2157c315ed3ca83be091ccc517b2575a6b49-156.txt",
+    "sha256": "6bd224153db433cfb411412d8cfcfde34ec8911e7822bd0268942434b662fc9b",
+    "rule": "generic-api-key",
+    "start": 22,
+    "end": 22,
+    "classification": "Ed25519PrivateKey type annotation with no assigned value",
+    "source_object": "7fbb2157c315ed3ca83be091ccc517b2575a6b49",
+    "source_path": "api/infrastructure/security/group_allocation_settings.py"
+  },
+  {
+    "file": "7fbb2157c315ed3ca83be091ccc517b2575a6b49-160.txt",
+    "sha256": "af6f82a5a034507240e1cb251654bb76cb9cb878a3363af6c9733c677bc2cf41",
+    "rule": "generic-api-key",
+    "start": 22,
+    "end": 22,
+    "classification": "Ed25519PrivateKey type annotation with no assigned value",
+    "source_object": "7fbb2157c315ed3ca83be091ccc517b2575a6b49",
     "source_path": "api/infrastructure/security/media_allocation_settings.py"
   },
   {
