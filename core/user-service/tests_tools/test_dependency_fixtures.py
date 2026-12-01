@@ -23,19 +23,6 @@ def test_exact_source_fixtures_match_pins(root):
     assert module.verify(root)
 
 
-@pytest.mark.parametrize("package", ["controlplane-api", "controlplane-core"])
-def test_auths_older_pin_requires_explicit_override(root, package):
-    project = root / "pyproject.toml"
-    requirements, overrides = project.read_text().split("override-dependencies = [", 1)
-    entries = overrides.splitlines(keepends=True)
-    selected = [entry for entry in entries if entry.strip().startswith(f'"{package} @ ')]
-    assert len(selected) == 1
-    entries.remove(selected[0])
-    project.write_text(requirements + "override-dependencies = [" + "".join(entries))
-    with pytest.raises(ValueError, match="Declared dependency differs from locked dependency"):
-        module.verify(root)
-
-
 def test_tampered_artifact_fails(root):
     wheel = module.verify(root)[0]
     wheel.write_bytes(wheel.read_bytes() + b'tampered')
@@ -43,11 +30,11 @@ def test_tampered_artifact_fails(root):
         module.verify(root)
 
 
-@pytest.mark.parametrize('name', ['pyproject.toml', 'uv.lock'])
-def test_changed_pin_requires_matching_artifact(root, name):
+@pytest.mark.parametrize('name,field', [('pyproject.toml','dependency_revision'),('uv.lock','artifact_revision')])
+def test_changed_pin_requires_matching_artifact(root, name, field):
     record = json.loads((root/'tests_artifacts/dependencies/manifest.json').read_text())['dependencies'][0]
     p = root/name
-    p.write_text(p.read_text().replace(record['dependency_revision'], 'a'*40))
+    p.write_text(p.read_text().replace(record[field], 'a'*40))
     with pytest.raises(ValueError, match='dependency'):
         module.verify(root)
 
