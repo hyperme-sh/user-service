@@ -298,10 +298,11 @@ async def authority_http(authority, monkeypatch):
 
 
 def headers(s, actor, tenant=None):
-    from api.infrastructure.security.tenant_session_jwt import mint_tenant_session_jwt
+    from auth_service import session_store
 
     tid = tenant or s.tenant
-    token = mint_tenant_session_jwt(
+    token, _ = session_store.issue(
+        "renter",
         claims={
             "sub": actor,
             "email": actor + "@example.invalid",
@@ -430,7 +431,7 @@ async def test_global_identity_disable_refuses_still_active_org_membership(autho
 async def test_signed_org_selection_limits_even_two_current_memberships(
     authority, authority_http
 ):
-    from api.infrastructure.security.tenant_session_jwt import mint_tenant_session_jwt
+    from auth_service import session_store
 
     s = authority
     async with s.maker() as db, db.begin():
@@ -449,36 +450,19 @@ async def test_signed_org_selection_limits_even_two_current_memberships(
             )
 
     def selected(org, network="hyperme.sh"):
-        token = mint_tenant_session_jwt(
-            claims={
-                "sub": "org-admin",
-                "azp": "controlplane-frontend",
+        token, _ = session_store.issue(
+            "organization",
+            claims={"sub": "org-admin", "azp": "controlplane-frontend", "amr": ["pwd"]},
+            tenant_id=s.tenant,
+            scope_claims={
                 "scope_version": 1,
+                "scope_kind": "organization",
                 "organization_id": str(org),
                 "network_id": network,
                 "scope_generation": "local-selection",
                 "scope_manifest_sha256": "a" * 64,
             },
-            tenant_id=s.tenant,
         )
-        import jwt
-        from controlplane_api.config import settings
-
-        key = settings.usable_api_key_exchange_secret()
-        claims = jwt.decode(
-            token,
-            key,
-            algorithms=["HS256"],
-            issuer="https://spanopticon.internal/tenant-session",
-        )
-        claims.update(
-            scope_version=1,
-            organization_id=str(org),
-            network_id=network,
-            scope_generation="local-selection",
-            scope_manifest_sha256="a" * 64,
-        )
-        token = jwt.encode(claims, key, algorithm="HS256")
         return {"Authorization": "Bearer " + token, "X-Tenant-ID": str(s.tenant)}
 
     # Bind the helper to the actual local fixture network, without relying on JWT roles.
