@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import json
 import pytest
-from auth_service.siwe import SiweError
+from user_service.identity_wallet_bind import WalletBindingError, normalize_wallet_address
 from user_service import wallet_command
 
 
@@ -44,7 +44,7 @@ async def test_duplicate_delivery_and_conflicting_payload(monkeypatch):
 @pytest.mark.asyncio
 async def test_rejected_command_remains_rejected(monkeypatch):
     db = Session()
-    bind = AsyncMock(side_effect=SiweError('taken'))
+    bind = AsyncMock(side_effect=WalletBindingError('taken'))
     monkeypatch.setattr(wallet_command, 'upsert_wallet_binding', bind)
     args = dict(command_id=uuid.uuid4(), subject='subject', email=None, wallet_address='0x'+'11'*20)
     assert (await wallet_command.apply(db, **args))['status'] == 'rejected'
@@ -116,3 +116,22 @@ async def test_competing_address_decision_stays_rejected_after_address_is_freed(
     async with authority.maker() as db, db.begin():
         await db.execute(text('DELETE FROM user_wallet_bindings WHERE wallet_address=:address'),{'address':address})
     assert (await deliver(loser))['status']=='rejected'
+
+
+def test_owner_normalizes_addresses_and_rejects_malformed_values():
+    address = "0x52908400098527886e0f7030069857d2e4169ee7"
+    assert normalize_wallet_address(address) == "0x52908400098527886E0F7030069857D2E4169EE7"
+    with pytest.raises(WalletBindingError):
+        normalize_wallet_address("not-an-address")
+
+
+def test_wallet_commands_import_independently_of_auth_payout_code():
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-I", "-c",
+         "import sys; sys.modules['auth_service.siwe'] = None; import user_service.wallet_command"],
+        capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode == 0, result.stderr

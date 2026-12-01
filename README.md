@@ -28,6 +28,10 @@ Account closure, password reset, and the lifecycle reader split into a public pr
 
 `GET /api/v1/health/` returns `{"status":"Ok"}`. `GET /version` reports the service name, git SHA, and build time baked into an image. The process does not apply schema migrations on startup.
 
+User validates and canonicalizes wallet addresses when it reads or replays an
+existing wallet command. The identity router can serve enrollment, membership
+and host setup when the Auth package omits its retired payout-wallet module.
+
 ## Practical use
 
 Runtime dependencies are public packages pinned to exact commits in `core/user-service/pyproject.toml` and `uv.lock`: `controlplane-api`, `auth-service`, `controlplane-core`, `controlplane-db`, `controlplane-identity`, `controlplane-tenancy`, `controlplane-events`, and `spanopticon-models`, plus FastAPI `>=0.135.0`, HTTPX `>=0.28.1`, Pydantic `>=2.12.0`, PyJWT `>=2.10.1`, SQLAlchemy `>=2.0.43`, Uvicorn `>=0.37.0`, and Starlette `>=0.48.0`. Install Python 3.13 or newer and uv 0.11.26. The service image builds and runs on Alpine
