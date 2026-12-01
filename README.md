@@ -34,7 +34,7 @@ and host setup when the Auth package omits its retired payout-wallet module.
 
 ## Practical use
 
-Runtime dependencies are public packages pinned to exact commits in `core/user-service/pyproject.toml` and `uv.lock`: `controlplane-api`, `auth-service`, `controlplane-core`, `controlplane-db`, `controlplane-identity`, `controlplane-tenancy`, `controlplane-events`, and `spanopticon-models`, plus FastAPI `>=0.135.0`, HTTPX `>=0.28.1`, Pydantic `>=2.12.0`, PyJWT `>=2.10.1`, SQLAlchemy `>=2.0.43`, Uvicorn `>=0.37.0`, and Starlette `>=0.48.0`. Install Python 3.13 or newer and uv 0.11.26. The service image builds and runs on Alpine
+Runtime dependencies pin private `hyperme-sh/*` packages to version tags in `core/user-service/pyproject.toml` and `uv.lock` (`v0.23.0` for `controlplane-api`, `v0.2.5` for `auth-service`, `v0.1.2` for `controlplane-core` and `controlplane-events`, and matching tags for the other control plane libraries and `spanopticon-models`), plus FastAPI `>=0.135.0`, HTTPX `>=0.28.1`, Pydantic `>=2.12.0`, PyJWT `>=2.10.1`, SQLAlchemy `>=2.0.43`, Uvicorn `>=0.37.0`, and Starlette `>=0.48.0`. Install Python 3.13 or newer and uv 0.11.26. The service image builds and runs on Alpine
 with the frozen dependency lock. Image qualification checks the installed
 PostgreSQL driver, system CA store, owner imports and the absence of the former
 Streamlit and analytics dependencies.

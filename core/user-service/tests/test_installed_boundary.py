@@ -15,12 +15,16 @@ def assert_private_provenance(name, revision):
     direct = json.loads(installed.read_text('direct_url.json'))
     fixture_manifest = os.environ.get('DEPENDENCY_FIXTURE_MANIFEST')
     if not fixture_manifest:
-        assert direct['vcs_info']['commit_id'] == revision
+        vcs = direct['vcs_info']
+        if revision.startswith('v'):
+            assert vcs.get('requested_revision') == revision
+        else:
+            assert vcs['commit_id'] == revision
         return
     manifest = Path(fixture_manifest)
     records = json.loads(manifest.read_text())['dependencies']
     record, = [r for r in records if r['distribution'] == name]
-    assert record['dependency_revision'] == record['artifact_revision'] == revision
+    assert record['artifact_revision'] == revision
     wheel = manifest.parent / record['wheel']
     assert wheel.resolve().is_relative_to(manifest.parent.resolve())
     assert installed.version == record['version']
@@ -38,11 +42,21 @@ def test_runtime_layout_and_exact_private_dependencies():
     # actually installed, including dependencies selected transitively by core.
     pins = {}
     for requirement in package.requires:
-        match = re.match(r'([\w-]+) @ git\+https://github.com/hyperme-sh/[^@]+@([0-9a-f]{40})(?:#.*)?$', requirement)
+        match = re.match(
+            r'([\w-]+) @ git\+https://github.com/hyperme-sh/[^@]+@((?:v\d+\.\d+\.\d+|[0-9a-f]{40}))(?:#.*)?$',
+            requirement,
+        )
         if match:
-            name, revision = match.groups()
-            assert_private_provenance(name, revision)
-            pins[name] = revision
+            name, pin = match.groups()
+            fixture_manifest = os.environ.get('DEPENDENCY_FIXTURE_MANIFEST')
+            if fixture_manifest:
+                records = json.loads(Path(fixture_manifest).read_text())['dependencies']
+                record, = [r for r in records if r['distribution'] == name]
+                assert_private_provenance(name, record['artifact_revision'])
+                pins[name] = record['artifact_revision']
+            else:
+                assert_private_provenance(name, pin)
+                pins[name] = json.loads(distribution(name).read_text('direct_url.json'))['vcs_info']['commit_id']
     assert {'auth-service', 'controlplane-core', 'controlplane-db', 'controlplane-identity', 'controlplane-tenancy'} <= pins.keys()
 
 
@@ -62,7 +76,7 @@ def test_fixture_provenance_remains_bound_to_exact_wheel(tmp_path, monkeypatch, 
                   wheel=wheel.name, sha256=hashlib.sha256(wheel.read_bytes()).hexdigest())
     direct = dict(url=wheel.as_uri(), archive_info={})
     if tamper == 'digest': record['sha256'] = 'b'*64
-    if tamper == 'revision': record['dependency_revision'] = 'b'*40
+    if tamper == 'revision': record['artifact_revision'] = 'b'*40
     if tamper == 'url': direct['url'] = (tmp_path/'other.whl').as_uri()
     manifest = tmp_path/'manifest.json'
     manifest.write_text(json.dumps({'dependencies': [record]}))
