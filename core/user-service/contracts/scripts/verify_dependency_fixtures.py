@@ -1,12 +1,14 @@
 """Verify published dependency wheels against project pins and the frozen lock."""
-import email.parser
-import hashlib
 import json
 from pathlib import Path
 import re
 import sys
 import tomllib
-import zipfile
+
+_shared_scripts = Path(__file__).resolve().parents[2] / 'scripts'
+if str(_shared_scripts) not in sys.path:
+    sys.path.insert(0, str(_shared_scripts))
+from dependency_fixture_wheel import verify_fixture_wheel
 
 _REVISION = r'(?:v\d+\.\d+\.\d+|[0-9a-f]{40})'
 
@@ -43,23 +45,8 @@ def verify(root):
         git = f'https://github.com/hyperme-sh/{name}.git?rev={dependency_revision}#{artifact_revision}'
         if len(entries) != 1 or entries[0]['version'] != record['version'] or entries[0]['source'] != {'git': git}:
             raise ValueError('Fixture does not match locked dependency')
-        filename = record['wheel']
-        if Path(filename).name != filename or not filename.endswith('.whl'):
-            raise ValueError('Fixture must stay in its directory')
-        wheel = directory / filename
-        if not wheel.resolve().is_relative_to(directory.resolve()):
-            raise ValueError('Fixture escapes directory')
-        if hashlib.sha256(wheel.read_bytes()).hexdigest() != record['sha256']:
-            raise ValueError('Fixture digest mismatch')
-        with zipfile.ZipFile(wheel) as archive:
-            names = archive.namelist()
-            metadata = [n for n in names if n.endswith('.dist-info/METADATA')]
-            if len(names) != len(set(names)) or len(metadata) != 1:
-                raise ValueError('Ambiguous wheel metadata')
-            info = email.parser.BytesParser().parsebytes(archive.read(metadata[0]))
-            if info.get_all('Name') != [name] or info.get_all('Version') != [record['version']]:
-                raise ValueError('Fixture metadata differs from dependency')
-        wheels.append(wheel.resolve())
+        wheel, _info = verify_fixture_wheel(directory, record)
+        wheels.append(wheel)
     return wheels
 
 

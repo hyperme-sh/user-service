@@ -1,12 +1,14 @@
 """Verify the complete locked private dependency graph without fetching Git."""
-import email.parser
-import hashlib
 import json
 from pathlib import Path
 import re
 import sys
 import tomllib
-import zipfile
+
+_script_dir = Path(__file__).resolve().parent
+if str(_script_dir) not in sys.path:
+    sys.path.insert(0, str(_script_dir))
+from dependency_fixture_wheel import verify_fixture_wheel
 
 _REVISION = r'(?:v\d+\.\d+\.\d+|[0-9a-f]{40})'
 _PACKAGE = (
@@ -111,27 +113,12 @@ def verify(root):
         )
         if locked[name]['source'] != {'git': source} or locked[name]['version'] != record['version']:
             raise ValueError('Fixture does not match locked dependency')
-        filename = record['wheel']
-        if Path(filename).name != filename or not filename.endswith('.whl'):
-            raise ValueError('Fixture must stay in its directory')
-        wheel = directory / filename
-        if not wheel.resolve().is_relative_to(directory.resolve()):
-            raise ValueError('Fixture escapes directory')
-        if hashlib.sha256(wheel.read_bytes()).hexdigest() != record['sha256']:
-            raise ValueError('Fixture digest mismatch')
-        with zipfile.ZipFile(wheel) as archive:
-            names = archive.namelist()
-            metadata = [n for n in names if n.endswith('.dist-info/METADATA')]
-            if len(names) != len(set(names)) or len(metadata) != 1:
-                raise ValueError('Ambiguous wheel metadata')
-            info = email.parser.BytesParser().parsebytes(archive.read(metadata[0]))
-            if info.get_all('Name') != [name] or info.get_all('Version') != [record['version']]:
-                raise ValueError('Fixture metadata differs from dependency')
-            declared_git = sorted(r for r in info.get_all('Requires-Dist', []) if 'git+' in r)
-            if declared_git != record.get('declared_git_requirements', []):
-                raise ValueError('Audited transitive dependency declarations differ from fixture')
-            graph[name] = references(info.get_all('Requires-Dist', []))
-        wheels.append(wheel.resolve())
+        wheel, info = verify_fixture_wheel(directory, record)
+        declared_git = sorted(r for r in info.get_all('Requires-Dist', []) if 'git+' in r)
+        if declared_git != record.get('declared_git_requirements', []):
+            raise ValueError('Audited transitive dependency declarations differ from fixture')
+        graph[name] = references(info.get_all('Requires-Dist', []))
+        wheels.append(wheel)
     reached, pending = set(), list(roots)
     while pending:
         name = pending.pop()
