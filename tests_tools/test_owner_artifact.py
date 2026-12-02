@@ -180,3 +180,67 @@ def test_build_requires_an_owner_controlled_directory(tmp_path):
     with pytest.raises(ValueError, match='owner-controlled'):
         owner.build(dist)
     assert not list(dist.glob('*.owner.zip'))
+
+
+@pytest.fixture
+def job_directories(tmp_path, monkeypatch):
+    artifacts = tmp_path / 'dist'
+    artifacts.mkdir(mode=0o700)
+    qualification = tmp_path / 'qualification'
+    monkeypatch.setenv('SERVICE_ARTIFACT_DIR', str(artifacts))
+    monkeypatch.setenv('OWNER_QUALIFICATION_DIR', str(qualification))
+    return artifacts, qualification
+
+
+def test_cli_preserves_job_archive_and_qualification_contract(job_directories, capsys):
+    artifacts, qualification = job_directories
+    pair(artifacts)
+
+    owner.main(['build', str(artifacts)])
+    archive = Path(capsys.readouterr().out.strip())
+    assert archive == artifacts / 'user_service-0.1.0.owner.zip'
+    owner.main(['qualify', str(archive), str(qualification), 'a' * 40])
+    owner.main(['verify-delivery', str(artifacts)])
+
+    assert (qualification / 'contract.json').read_bytes() == owner.inspect(archive.read_bytes())[0]
+    assert (qualification / 'release.json').is_file()
+
+
+@pytest.mark.parametrize('command', ['build', 'verify-delivery'])
+def test_cli_rejects_other_artifact_directories(job_directories, command):
+    artifacts, _ = job_directories
+    other = artifacts.with_name('other')
+    other.mkdir()
+    pair(other)
+
+    with pytest.raises(SystemExit, match='2'):
+        owner.main([command, str(other)])
+    assert not list(other.glob('*.owner.zip'))
+
+
+def test_cli_export_rejects_archives_outside_job_directory(job_directories):
+    artifacts, qualification = job_directories
+    other = artifacts.with_name('other')
+    other.mkdir()
+    pair(other)
+    archive = owner.build(other)
+
+    with pytest.raises(ValueError, match='configured artifact directory'):
+        owner.main(['export', str(archive), str(qualification)])
+    assert not qualification.exists()
+
+
+def test_cli_export_rejects_archive_symlink_and_other_output_directory(job_directories):
+    artifacts, qualification = job_directories
+    pair(artifacts)
+    archive = owner.build(artifacts)
+    link = artifacts / 'linked.owner.zip'
+    link.symlink_to(archive.name)
+    other = qualification.with_name('other')
+
+    with pytest.raises(OSError):
+        owner.main(['export', str(link), str(qualification)])
+    with pytest.raises(SystemExit, match='2'):
+        owner.main(['export', str(archive), str(other)])
+    assert not qualification.exists()
+    assert not other.exists()

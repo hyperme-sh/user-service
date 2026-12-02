@@ -1,5 +1,6 @@
 """Bind both owner distributions in a deterministic, inspectable release archive."""
 import argparse
+from contextlib import contextmanager
 import email.parser
 import hashlib
 import io
@@ -74,13 +75,21 @@ def read_regular(path, *, directory=None, limit=MAX_DELIVERY_BYTES):
         os.close(fd)
 
 
-def build(directory):
-    directory = Path(directory)
+@contextmanager
+def open_owner_directory(directory):
     parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         metadata = os.fstat(parent)
         if metadata.st_uid != os.geteuid() or metadata.st_mode & 0o022:
             raise ValueError('Expected an owner-controlled artifact directory')
+        yield parent
+    finally:
+        os.close(parent)
+
+
+def build(directory):
+    directory = Path(directory)
+    with open_owner_directory(directory) as parent:
         wheels = sorted(name for name in os.listdir(parent) if name.endswith('.whl'))
         if len(wheels) != len(PACKAGES):
             raise ValueError('Owner archive requires exactly two wheels')
@@ -111,12 +120,10 @@ def build(directory):
             except FileNotFoundError:
                 pass
         return directory / name
-    finally:
-        os.close(parent)
 
 
-def export(path, directory):
-    contract, evidence = inspect(read_regular(path))
+def export_bundle(raw, directory):
+    contract, evidence = inspect(raw)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=False)
     (directory/'contract.json').write_bytes(contract)
@@ -124,12 +131,19 @@ def export(path, directory):
     return evidence
 
 
-def qualify(path, directory, source_sha):
-    """Record this build without rewriting any historical release selection."""
+def export(path, directory):
+    return export_bundle(read_regular(path), directory)
+
+
+def require_source_revision(source_sha):
     if not re.fullmatch('[a-f0-9]{40}', source_sha):
         raise ValueError('Exact source revision required')
+
+
+def qualify_bundle(raw, directory, source_sha):
+    """Record this build without rewriting any historical release selection."""
     directory = Path(directory)
-    evidence = export(path, directory)
+    evidence = export_bundle(raw, directory)
     digest = evidence['artifact_sha256']
     candidate = dict(schema_version=1, line=evidence['version'].rsplit('.', 1)[0],
         purpose='artifact-qualification', stable_release=False, source_sha=source_sha,
@@ -138,6 +152,11 @@ def qualify(path, directory, source_sha):
             artifact=dict(kind='package', uri='urn:sha256:' + digest, sha256=digest))})
     with (directory / 'release.json').open('x') as stream:
         stream.write(json.dumps(candidate, sort_keys=True, indent=2) + '\n')
+
+
+def qualify(path, directory, source_sha):
+    require_source_revision(source_sha)
+    qualify_bundle(read_regular(path), directory, source_sha)
 
 
 def verify_delivery(directory):
@@ -151,19 +170,51 @@ def verify_delivery(directory):
         raise ValueError('Tested delivery exceeds the pinned publisher size limit')
 
 
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
+def read_job_archive(directory, requested):
+    archive = Path(requested).absolute()
+    if archive.parent != directory:
+        raise ValueError('Expected an owner archive in the configured artifact directory')
+    with open_owner_directory(directory) as parent:
+        # Open a name from the pinned directory rather than an argument path.
+        for name in os.listdir(parent):
+            if name == archive.name and name.endswith('.owner.zip'):
+                return read_regular(name, directory=parent)
+    raise FileNotFoundError('Expected an owner archive in the configured artifact directory')
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog=('Set SERVICE_ARTIFACT_DIR and OWNER_QUALIFICATION_DIR for authorized input and output '
+                'directories. Defaults are the working directory and its qualification subdirectory.'),
+    )
     sub = parser.add_subparsers(dest='command', required=True)
     create = sub.add_parser('build'); create.add_argument('directory')
     read = sub.add_parser('export'); read.add_argument('archive'); read.add_argument('directory')
     qualification = sub.add_parser('qualify'); qualification.add_argument('archive'); qualification.add_argument('directory'); qualification.add_argument('source_sha')
     delivery = sub.add_parser('verify-delivery'); delivery.add_argument('directory')
-    args = parser.parse_args()
-    if args.command == 'build':
-        print(build(args.directory))
-    elif args.command == 'verify-delivery':
-        verify_delivery(args.directory)
-    elif args.command == 'export':
-        export(args.archive, args.directory)
+    args = parser.parse_args(argv)
+    artifact_directory = Path(os.environ.get('SERVICE_ARTIFACT_DIR') or Path.cwd()).absolute()
+    if args.command in ('build', 'verify-delivery'):
+        if Path(args.directory).absolute() != artifact_directory:
+            parser.error('Directory must match the configured artifact directory')
+        if args.command == 'build':
+            print(build(artifact_directory))
+        else:
+            verify_delivery(artifact_directory)
+        return
+
+    output_directory = Path(os.environ.get('OWNER_QUALIFICATION_DIR') or Path.cwd() / 'qualification').absolute()
+    if Path(args.directory).absolute() != output_directory:
+        parser.error('Directory must match the configured qualification directory')
+    if args.command == 'qualify':
+        require_source_revision(args.source_sha)
+    raw = read_job_archive(artifact_directory, args.archive)
+    if args.command == 'export':
+        export_bundle(raw, output_directory)
     else:
-        qualify(args.archive, args.directory, args.source_sha)
+        qualify_bundle(raw, output_directory, args.source_sha)
+
+
+if __name__ == '__main__':
+    main()
