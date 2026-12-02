@@ -4,12 +4,13 @@ Not a public API. Infra must fence acceptance, stop existing sessions, and retai
 this private journal through logout/restoration. No identity-provider mutation.
 """
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
+import secrets
 import stat
-import tempfile
 
 from sqlalchemy import create_engine, text
 from user_service.fixture_bootstrap import validate, identifier
@@ -19,24 +20,42 @@ def encode(value):
     return (json.dumps(value, sort_keys=True, indent=2) + '\n').encode()
 
 
-def write_new(path, value):
-    fd, temporary = tempfile.mkstemp(prefix='.first-login-journal-', dir=Path(path).parent)
+@contextmanager
+def open_journal_directory(path):
+    path = Path(path)
+    if not path.name or path.name == '..':
+        raise ValueError('Journal must name a file')
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        with os.fdopen(fd, 'wb') as stream:
-            stream.write(encode(value)); stream.flush(); os.fsync(stream.fileno())
-        os.link(temporary, path, follow_symlinks=False)
-    finally:
-        os.unlink(temporary)
-    directory = os.open(Path(path).parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        os.fsync(directory)
+        meta = os.fstat(directory)
+        if meta.st_uid != os.geteuid() or meta.st_mode & 0o077:
+            raise ValueError('Private operator-owned journal directory required')
+        yield directory, path.name
     finally:
         os.close(directory)
 
 
+def write_new(journal, value):
+    directory, filename = journal
+    temporary = '.first-login-journal-' + secrets.token_hex(16)
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(encode(value))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, filename, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+    finally:
+        os.unlink(temporary, dir_fd=directory)
+    os.fsync(directory)
 
-def read_private(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+
+def read_private(journal):
+    directory, filename = journal
+    try:
+        fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    except FileNotFoundError:
+        return None
     with os.fdopen(fd, 'rb') as stream:
         meta = os.fstat(stream.fileno())
         if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid() or meta.st_mode & 0o077:
@@ -59,13 +78,9 @@ def fixture(engine, manifest_raw, bindings_raw, journal, action, *, generation, 
     binding = dict(generation=generation, manifest_sha256=digest,
                    subjects_sha256=hashlib.sha256(bindings_raw).hexdigest(),
                    subject=actor['id'], email=actor['email'], issuer=issuer)
-    journal = Path(journal)
-    meta = journal.parent.lstat()
-    if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.geteuid() or meta.st_mode & 0o077:
-        raise ValueError('Private operator-owned journal directory required')
     if action not in ACTIONS:
         raise ValueError('Unknown lifecycle operation')
-    with engine.begin() as db:
+    with open_journal_directory(journal) as journal_record, engine.begin() as db:
         flags = db.execute(text('''SELECT r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,
             n.nspowner=r.oid,n.nspname FROM pg_roles r JOIN pg_namespace n
             ON n.nspname=current_schema() WHERE r.rolname=current_user''')).one()
@@ -108,7 +123,7 @@ def fixture(engine, manifest_raw, bindings_raw, journal, action, *, generation, 
                                      {'sub': actor['id'], 'email': actor['email']}).all()
             return sorted(values, key=lambda row: row['id'])
 
-        snapshot = read_private(journal) if journal.exists() else None
+        snapshot = read_private(journal_record)
         if snapshot is not None and snapshot.get('binding') != binding:
             raise ValueError('Journal belongs to a different fixture')
         current = rows()
@@ -139,7 +154,7 @@ def fixture(engine, manifest_raw, bindings_raw, journal, action, *, generation, 
             return {'restored': True, 'changed': False}
         if action == 'prepare-deactivation':
             snapshot['operation'] = 'tenant-profile-deactivation'
-            write_new(journal, snapshot)
+            write_new(journal_record, snapshot)
             return {'profile_state': 'baseline', 'changed': False}
         if snapshot.get('operation') == 'tenant-profile-deactivation':
             originals = {row['id']: row for row in snapshot['users']}
@@ -190,7 +205,7 @@ def fixture(engine, manifest_raw, bindings_raw, journal, action, *, generation, 
         if action == 'inspect':
             return {'profile_state': 'created-roleless' if current else 'absent', 'changed': False}
         if action == 'prepare':
-            write_new(journal, snapshot)  # fsync before committing any deletion
+            write_new(journal_record, snapshot)  # fsync before committing any deletion
         scope(None, tenants['active']['network'])
         db.execute(text('DELETE FROM authority_fixture_accounts WHERE user_id=CAST(:id AS uuid)'), {'id': actor['id']})
         for tenant in (tenants['active']['id'], None):

@@ -1,6 +1,5 @@
 """Carry explicit uv dependency selections into pip-interface qualification."""
 from pathlib import Path
-import sys
 import tomllib
 
 
@@ -12,8 +11,7 @@ def selected(project):
     return values
 
 
-if __name__=='__main__':
-    if len(sys.argv)!=3:raise SystemExit('Usage: export_selected_overrides.py pyproject.toml output.txt')
-    values=selected(sys.argv[1])
-    with Path(sys.argv[2]).open('x') as output:
-        output.write(''.join(value+'\n' for value in values))
+if __name__ == '__main__':
+    project = Path(__file__).resolve().parents[1] / 'core/user-service/pyproject.toml'
+    for value in selected(project):
+        print(value)

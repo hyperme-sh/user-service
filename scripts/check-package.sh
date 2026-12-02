@@ -57,7 +57,7 @@ uv sync --project core/user-service --frozen --python 3.13 "${sync_options[@]}"
 if (( ${#fixture_wheels[@]} )); then
   uv pip install --no-config --python "${UV_PROJECT_ENVIRONMENT:-$PWD/core/user-service/.venv}/bin/python" --no-deps --reinstall "${fixture_wheels[@]}"
 fi
-"${UV_PROJECT_ENVIRONMENT:-$PWD/core/user-service/.venv}/bin/python" core/user-service/scripts/verify_preparation_environment.py "$PWD/core/user-service"
+"${UV_PROJECT_ENVIRONMENT:-$PWD/core/user-service/.venv}/bin/python" core/user-service/scripts/verify_preparation_environment.py
 # Do not accept an unavailable Docker daemon as successful native qualification.
 docker info >/dev/null
 uv run --project core/user-service --frozen "${run_options[@]}" pytest core/user-service/tests --junitxml="$scratch/source.xml"
@@ -65,7 +65,7 @@ uv run --project core/user-service --frozen "${run_options[@]}" pytest -q core/u
 uv build core/user-service --out-dir "$scratch/dist"
 python3 scripts/verify_wheel.py "$scratch/dist"
 uv export --project core/user-service --frozen "${export_options[@]}" --no-emit-project --format requirements-txt --output-file "$scratch/requirements.txt" >/dev/null
-python3 scripts/export_selected_overrides.py core/user-service/pyproject.toml "$scratch/overrides.txt"
+python3 scripts/export_selected_overrides.py > "$scratch/overrides.txt"
 install_options=(--constraint "$scratch/requirements.txt")
 if [[ -s "$scratch/overrides.txt" ]]; then
   install_options+=(--overrides "$scratch/overrides.txt")

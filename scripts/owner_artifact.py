@@ -4,8 +4,11 @@ import email.parser
 import hashlib
 import io
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
+import tempfile
 import zipfile
 
 PACKAGES = {'user-service': 'user_service', 'operator-ban-store': 'operator_ban_store'}
@@ -55,6 +58,14 @@ def inspect(raw):
     return contract, {'schema_version': 1, 'version': versions.pop(), 'artifact_sha256': hashlib.sha256(raw).hexdigest(), 'contract_sha256': hashlib.sha256(contract).hexdigest()}
 
 
+def read_regular(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError('Expected a regular owner artifact')
+        return stream.read()
+
+
 def build(directory):
     directory = Path(directory)
     wheels = sorted(directory.glob('*.whl'))
@@ -64,20 +75,28 @@ def build(directory):
             member = zipfile.ZipInfo(wheel.name, date_time=(1980, 1, 1, 0, 0, 0))
             member.create_system = 3
             member.external_attr = 0o100644 << 16
-            archive.writestr(member, wheel.read_bytes())
+            archive.writestr(member, read_regular(wheel))
     raw = output.getvalue()
     _, evidence = inspect(raw)
     path = directory / f"user_service-{evidence['version']}.owner.zip"
-    path.write_bytes(raw)
+    with tempfile.NamedTemporaryFile(dir=directory, prefix='.owner-', delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(raw)
+            stream.flush()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
     return path
 
 
 def export(path, directory):
-    contract, evidence = inspect(Path(path).read_bytes())
+    contract, evidence = inspect(read_regular(path))
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=False)
     (directory/'contract.json').write_bytes(contract)
     (directory/'evidence.json').write_text(json.dumps(evidence, sort_keys=True, indent=2)+'\n')
+    return evidence
 
 
 def qualify(path, directory, source_sha):
@@ -85,8 +104,7 @@ def qualify(path, directory, source_sha):
     if not re.fullmatch('[a-f0-9]{40}', source_sha):
         raise ValueError('Exact source revision required')
     directory = Path(directory)
-    export(path, directory)
-    evidence = json.loads((directory / 'evidence.json').read_text())
+    evidence = export(path, directory)
     digest = evidence['artifact_sha256']
     candidate = dict(schema_version=1, line=evidence['version'].rsplit('.', 1)[0],
         purpose='artifact-qualification', stable_release=False, source_sha=source_sha,

@@ -206,3 +206,30 @@ async def test_deactivated_tenant_profile_restored_in_place(empty_authority_owne
     assert invoke(owner, journal, 'restore') == {'restored': True, 'changed': True}
     assert profile(owner) == original
     assert invoke(owner, journal, 'restore') == {'restored': True, 'changed': False}
+
+
+def test_journal_stays_in_the_open_private_directory(tmp_path):
+    from user_service.first_login_fixture import open_journal_directory, read_private, write_new
+
+    directory = tmp_path / 'private'
+    directory.mkdir(mode=0o700)
+    moved = tmp_path / 'original-directory'
+    with open_journal_directory(directory / 'journal.json') as journal:
+        directory.rename(moved)
+        directory.mkdir(mode=0o700)
+        write_new(journal, {'binding': 'owned'})
+        assert read_private(journal) == {'binding': 'owned'}
+
+    assert (moved / 'journal.json').is_file()
+    assert not (directory / 'journal.json').exists()
+
+
+def test_existing_journal_is_preserved(tmp_path):
+    from user_service.first_login_fixture import open_journal_directory, read_private, write_new
+
+    with open_journal_directory(tmp_path / 'journal.json') as journal:
+        write_new(journal, {'binding': 'original'})
+        with pytest.raises(FileExistsError):
+            write_new(journal, {'binding': 'duplicate'})
+        assert read_private(journal) == {'binding': 'original'}
+    assert [path.name for path in tmp_path.iterdir()] == ['journal.json']

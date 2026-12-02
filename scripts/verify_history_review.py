@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import zipfile
@@ -21,7 +22,10 @@ def verify(report, reviewed):
     for identity, row in known.items():
         if row.get('disposition') != 'retained-not-cleared-for-publication':
             raise ValueError('Historical disposition must retain publication restriction')
-        raw = subprocess.check_output(['git', 'cat-file', 'blob', identity[0]])
+        object_id = identity[0]
+        if not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', object_id):
+            raise ValueError('Expected a full Git object ID')
+        raw = subprocess.check_output(['git', 'cat-file', 'blob', object_id])
         if hashlib.sha256(raw).hexdigest() != row['blob_sha256']:
             raise ValueError('Historical blob changed')
         if identity[2]:
@@ -36,4 +40,5 @@ def verify(report, reviewed):
     return {'reviewed_coordinates': len(known), 'publication_cleared': False}
 
 if __name__ == '__main__':
-    print(json.dumps(verify(json.loads(Path(sys.argv[1]).read_text()), json.loads(Path(sys.argv[2]).read_text()))))
+    ledger = Path(__file__).resolve().parents[1] / '.github/workflows/historical-content-review.json'
+    print(json.dumps(verify(json.load(sys.stdin), json.loads(ledger.read_text()))))

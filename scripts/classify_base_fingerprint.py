@@ -1,13 +1,14 @@
 """Accept only the official Python public signing fingerprint in image metadata."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 
 FINGERPRINT = '7169605F62C751356D054A26A821E680E5FA6305'
 
 def known(finding, layers):
-    return (Path(finding['File']).resolve() == (layers / 'image-config.json').resolve()
+    return (Path(os.path.abspath(finding['File'])) == layers / 'image-config.json'
             and finding['RuleID'] == 'generic-api-key'
             and finding.get('Secret') == FINGERPRINT)
 
@@ -30,11 +31,13 @@ def known_asset(row, layers, assets):
 
 
 if __name__ == '__main__':
-    rows = json.loads(Path(sys.argv[1]).read_text())
-    assets = json.loads(Path('.github/workflows/reviewed-image-assets.json').read_text())
-    source = [r for r in rows if known_asset(r, Path(sys.argv[2]), assets)]
-    unexpected = [r for r in rows if not known(r, Path(sys.argv[2])) and r not in source]
-    fingerprint_count = sum(known(r, Path(sys.argv[2])) for r in rows)
+    rows = json.load(sys.stdin)
+    layers = Path(sys.argv[1]).resolve()
+    ledger = Path(__file__).resolve().parents[1] / '.github/workflows/reviewed-image-assets.json'
+    assets = json.loads(ledger.read_text())
+    source = [r for r in rows if known_asset(r, layers, assets)]
+    unexpected = [r for r in rows if not known(r, layers) and r not in source]
+    fingerprint_count = sum(known(r, layers) for r in rows)
     accepted = len(source)
     print(json.dumps({'public_source_matches': accepted,
                      'public_fingerprint_matches': fingerprint_count, 'unexpected': len(unexpected)}))
