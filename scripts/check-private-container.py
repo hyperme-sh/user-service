@@ -58,7 +58,7 @@ def qualify(image, admin, service_url, database):
             (root/'key.pem').chmod(0o600)
             # Only these generated fixture files are mounted in this root helper.
             subprocess.run(['docker','run','--rm','--network','none','--user','0:0','--cap-drop','ALL','--cap-add','CHOWN',
-                '-v',f'{root}:/fixture',image,'/app/.venv/bin/python','-I','-c',
+                '-v',f'{root}:/fixture','--',image,'/app/.venv/bin/python','-I','-c',
                 "import os; os.chown('/fixture/key.pem',65532,65532)"],check=True,stdout=subprocess.DEVNULL)
             private_url = service_url.set(drivername='postgresql+asyncpg', username=role, password=password,
                 host='host.docker.internal' if service_url.host in ('localhost','127.0.0.1') else service_url.host)
@@ -107,12 +107,12 @@ except Exception as error:
 """
             preflight = subprocess.run(['docker','run','--rm','--add-host','host.docker.internal:host-gateway',
                 '-v',f'{root}:/fixture:ro',*(item for name in names for item in ('-e',name)),
-                image,'/app/.venv/bin/python','-I','-c',probe],env=environment,check=False)
+                '--',image,'/app/.venv/bin/python','-I','-c',probe],env=environment,check=False)
             if preflight.returncode:
                 raise RuntimeError('Private fixture preflight did not pass')
             container = subprocess.check_output(['docker','run','-d','--add-host','host.docker.internal:host-gateway',
                 '-p','127.0.0.1::8443','-v',f'{root}:/fixture:ro',
-                *(item for name in names for item in ('-e',name)),image,
+                *(item for name in names for item in ('-e',name)),'--',image,
                 '/app/.venv/bin/python','-I','-m','user_service.closure_runtime','authority'],env=environment,text=True).strip()
             port = subprocess.check_output(['docker','port',container,'8443/tcp'],text=True).strip().rsplit(':',1)[1]
             base = 'https://127.0.0.1:' + port

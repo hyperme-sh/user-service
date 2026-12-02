@@ -1,15 +1,25 @@
 """Exercise the real installed HTTP container on an owned disposable database."""
+import argparse
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import socket
 import subprocess
-import sys
 import time
 import urllib.error
 import urllib.request
 import uuid
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('image')
+parser.add_argument('expected_sha')
+args = parser.parse_args()
+if not re.fullmatch(r'user-service-closure:qualification-[0-9]+', args.image):
+    parser.error('expected the local User Service qualification image')
+if not re.fullmatch(r'[0-9a-f]{40}', args.expected_sha):
+    parser.error('expected a full Git commit SHA')
 
 # The qualification database uses the same digest-verified historical migrations
 # as the owner PostgreSQL tests. Runtime wheels no longer ship that history.
@@ -21,8 +31,8 @@ from controlplane_events.outbox import OUTBOX_DDL
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
-image = sys.argv[1]
-expected_sha = sys.argv[2]
+image = args.image
+expected_sha = args.expected_sha
 admin_url = make_url(os.environ['TEST_DATABASE_URL'])
 database = 'closure_container_' + uuid.uuid4().hex
 admin = create_engine(admin_url, isolation_level='AUTOCOMMIT')
@@ -51,7 +61,7 @@ try:
         'DATABASE_URL': service_url.set(drivername='postgresql+asyncpg').render_as_string(hide_password=False),
         'HOST': '127.0.0.1', 'PORT': str(port), 'FASTAPI_ENV': 'test'}
     container = subprocess.check_output(['docker', 'run', '-d', '--network', 'host',
-        '-e', 'DATABASE_URL', '-e', 'HOST', '-e', 'PORT', '-e', 'FASTAPI_ENV', image], env=environment, text=True).strip()
+        '-e', 'DATABASE_URL', '-e', 'HOST', '-e', 'PORT', '-e', 'FASTAPI_ENV', '--', image], env=environment, text=True).strip()
     base = f'http://127.0.0.1:{port}'
     deadline = time.monotonic() + 45
     while True:

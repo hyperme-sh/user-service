@@ -17,7 +17,12 @@ jobs:
         with:
           version: '0.11.26'
           python-version: '3.13'
-      - run: >-
-          uv run --isolated --no-project --with pytest==9.2.0 --with fastapi==0.135.2
-          --with httpx==0.28.1 --with sqlalchemy==2.1.8 --with pydantic==2.14.2
-          python -m pytest -q tests_contracts/test_ban_digest.py
+      - name: Run ban digest contracts from locked wheels
+        shell: bash
+        run: |
+          set -euo pipefail
+          contract_env=$(mktemp -d "$RUNNER_TEMP/ban-digest-env.XXXXXX")
+          trap 'rm -rf -- "$contract_env"' EXIT
+          uv venv --no-config --no-project --python 3.13 "$contract_env"
+          uv pip sync --no-config --no-build --require-hashes --python "$contract_env/bin/python" tests_contracts/requirements.txt
+          "$contract_env/bin/python" -I -m pytest -q tests_contracts/test_ban_digest.py

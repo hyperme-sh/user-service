@@ -1,7 +1,6 @@
 """Check public lock freshness and the active installed requirement graph."""
 from importlib.metadata import distribution
 from pathlib import Path
-import sys
 import tomllib
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
@@ -69,5 +68,5 @@ def verify_installed(requirements):
 
 
 if __name__ == '__main__':
-    verify_installed(verify_lock_metadata(sys.argv[1]))
+    verify_installed(verify_lock_metadata(Path(__file__).resolve().parents[1]))
     print('Public lock metadata and active installed requirements verified')
