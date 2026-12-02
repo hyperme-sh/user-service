@@ -132,3 +132,27 @@ def test_pr_and_main_retention_separate_qualification_from_delivery():
         assert 'name: tested-dist' not in workflow
         assert 'name: prepared-dist' not in workflow
         assert workflow.index('verify-delivery "$SERVICE_ARTIFACT_DIR"') < workflow.index('Remove job-local qualification output')
+
+
+def test_build_leaves_an_existing_archive_target_untouched(tmp_path):
+    pair(tmp_path)
+    target = tmp_path / 'existing.txt'
+    target.write_bytes(b'keep original bytes')
+    archive = tmp_path / 'user_service-0.1.0.owner.zip'
+    archive.symlink_to(target.name)
+
+    assert owner.build(tmp_path) == archive
+    assert not archive.is_symlink()
+    assert target.read_bytes() == b'keep original bytes'
+    owner.inspect(archive.read_bytes())
+
+
+def test_export_refuses_linked_archive_input(tmp_path):
+    pair(tmp_path)
+    archive = owner.build(tmp_path)
+    link = tmp_path / 'linked.owner.zip'
+    link.symlink_to(archive.name)
+
+    with pytest.raises(OSError):
+        owner.export(link, tmp_path / 'exported')
+    assert not (tmp_path / 'exported').exists()
