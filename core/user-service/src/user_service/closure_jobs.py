@@ -25,6 +25,9 @@ from sqlalchemy.exc import DBAPIError
 from user_service.models import AccountLifecycle, AccountLifecycleScope
 
 
+DISPOSABLE_TEST_EFFECT = "disposable_test_renter_verified"
+
+
 class ClosureClaimLost(RuntimeError):
     pass
 
@@ -66,8 +69,9 @@ def _aware(value: datetime) -> datetime:
 
 
 class ClosureJobs:
-    def __init__(self, maker, *, clock=None):
+    def __init__(self, maker, *, clock=None, disposable_test_only=False):
         self.maker = maker
+        self.disposable_test_only = disposable_test_only
         self.clock = clock or (lambda: datetime.now(UTC))
 
     @asynccontextmanager
@@ -85,7 +89,7 @@ class ClosureJobs:
             raise RuntimeError("Database clock unavailable")  # noqa: TRY004 - database contract failure
         return _aware(value)
 
-    async def request(self, subject, actor, source):
+    async def request(self, subject, actor, source, *, disposable_test_renter=False):
         """Trusted caller has verified the self subject or global operator role."""
         if any(
             not isinstance(value, str)
@@ -97,6 +101,11 @@ class ClosureJobs:
             raise ValueError("Exact account identities required")
         if source not in {"self_service", "operator"}:
             raise ValueError("Verified closure source required")
+        if disposable_test_renter and (source != "self_service" or subject != actor):
+            raise ValueError("Disposable TEST closure requires its own subject")
+        effects = {"processor_version": 1}
+        if disposable_test_renter:
+            effects[DISPOSABLE_TEST_EFFECT] = True
         async with self.transaction() as session:
             # Serialize requests with retirement and scope preparation before
             # reading provenance, including concurrent first requests.
@@ -127,7 +136,7 @@ class ClosureJobs:
                     state="closing",
                     retry_at=await self._database_now(session),
                     financial_hold=False,
-                    effects={"processor_version": 1},
+                    effects=effects,
                 )
                 .on_conflict_do_nothing(index_elements=["subject"])
             )
@@ -157,6 +166,14 @@ class ClosureJobs:
                 .limit(1)
                 .with_for_update(skip_locked=True)
             )
+            if self.disposable_test_only:
+                admission = AccountLifecycle.effects[DISPOSABLE_TEST_EFFECT]
+                stmt = stmt.where(
+                    AccountLifecycle.source == "self_service",
+                    AccountLifecycle.requested_by == AccountLifecycle.subject,
+                    func.jsonb_typeof(admission) == "boolean",
+                    admission.astext == "true",
+                )
             if subject is not None:
                 stmt = stmt.where(AccountLifecycle.subject == subject)
             row = await session.scalar(stmt)

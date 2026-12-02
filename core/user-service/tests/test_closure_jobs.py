@@ -470,3 +470,22 @@ async def test_retirement_without_original_lifecycle_cannot_mint_empty_inventory
     async with store.transaction() as session:
         assert await session.get(AccountLifecycle, subject) is None
         assert (await session.get(IdentityRetirement, subject)).retired_at == original
+
+
+async def test_shared_test_claims_only_admitted_disposable_self_service(jobs):
+    store, _ = jobs
+    ordinary, operator, malformed, admitted = (str(uuid.uuid4()) for _ in range(4))
+    await store.request(ordinary, ordinary, "self_service")
+    await store.request(operator, "operator", "operator")
+    await store.request(malformed, malformed, "self_service")
+    await store.request(admitted, admitted, "self_service", disposable_test_renter=True)
+    from user_service.closure_jobs import DISPOSABLE_TEST_EFFECT
+    async with store.transaction() as session:
+        row = await session.get(AccountLifecycle, malformed)
+        row.effects = {**row.effects, DISPOSABLE_TEST_EFFECT: "true"}
+    scoped = ClosureJobs(store.maker, disposable_test_only=True)
+    for subject in (ordinary, operator, malformed):
+        assert await scoped.claim(subject) is None
+    work = await scoped.claim()
+    assert work.subject == admitted
+    assert work.effects[DISPOSABLE_TEST_EFFECT] is True

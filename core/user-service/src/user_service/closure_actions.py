@@ -1,7 +1,7 @@
 """Default-off native account actions; pending intake never executes implicitly."""
 from __future__ import annotations
 
-from user_service.closure_contracts import HoldChange, enabled
+from user_service.closure_contracts import HoldChange, enabled, shared_test_issuer
 
 import json
 import os
@@ -27,7 +27,7 @@ from user_service.closure_directory import (
     KeycloakClosureReader,
     ProtectedIdentity,
 )
-from user_service.closure_jobs import ClosureJobs
+from user_service.closure_jobs import DISPOSABLE_TEST_EFFECT, ClosureJobs
 from user_service.models import AccountLifecycle
 
 
@@ -81,20 +81,32 @@ async def operator(request: Request) -> str:
     return global_closure_operator(claims)
 
 
-async def read_status(store: ClosureJobs, subject: str) -> LifecycleStatus | None:
+async def read_status(
+    store: ClosureJobs, subject: str, *, disposable_test_only: bool = False
+) -> LifecycleStatus | None:
     async with store.transaction() as session:
         row = await session.get(AccountLifecycle, subject)
         if row is not None and (type(row.effects.get("processor_version")) is not int or row.effects["processor_version"] != 1):
             raise HTTPException(409, "Legacy closure requires explicit reconciliation", headers={"Cache-Control": "no-store"})
         if row is None and await identity_retired_at(session, subject) is not None:
             raise HTTPException(409, "Legacy closure requires explicit reconciliation", headers={"Cache-Control": "no-store"})
+        if row is not None and disposable_test_only and (
+            row.source != "self_service" or row.requested_by != subject
+            or row.effects.get(DISPOSABLE_TEST_EFFECT) is not True
+        ):
+            raise disposable_account_required()
         return status(row) if row is not None else None
 
 
+def disposable_account_required() -> HTTPException:
+    return HTTPException(403, "Disposable TEST account required", headers={"Cache-Control": "no-store"})
+
+
 async def submit(store: ClosureJobs, subject: str, actor: str, source: str) -> LifecycleStatus:
+    disposable_test_only = source == "self_service" and shared_test_issuer()
     # Close this transaction before provider I/O. Retried roots remain readable
     # after native identity deletion; a missing provider account creates no root.
-    existing = await read_status(store, subject)
+    existing = await read_status(store, subject, disposable_test_only=disposable_test_only)
     if existing is not None:
         return existing
     try:
@@ -102,7 +114,11 @@ async def submit(store: ClosureJobs, subject: str, actor: str, source: str) -> L
             directory = getattr(store, "directory", None)
             if directory is None:
                 directory = KeycloakClosureReader(client)
-            await directory.lookup(subject)
+            identity = await directory.lookup(subject)
+            if disposable_test_only and (
+                identity.subject != subject or identity.disposable_test_renter is not True
+            ):
+                raise disposable_account_required()
     except DirectoryNotFound:
         raise HTTPException(404, "Native account not found", headers={"Cache-Control": "no-store"}) from None
     except ProtectedIdentity:
@@ -110,10 +126,13 @@ async def submit(store: ClosureJobs, subject: str, actor: str, source: str) -> L
     except (DirectoryUnavailable, RuntimeError):
         raise HTTPException(503, "Native identity preflight unavailable", headers={"Cache-Control": "no-store"}) from None
     try:
-        await store.request(subject, actor, source)
+        if disposable_test_only:
+            await store.request(subject, actor, source, disposable_test_renter=True)
+        else:
+            await store.request(subject, actor, source)
     except ValueError:
         raise HTTPException(409, "Legacy closure requires explicit reconciliation", headers={"Cache-Control": "no-store"}) from None
-    result = await read_status(store, subject)
+    result = await read_status(store, subject, disposable_test_only=disposable_test_only)
     if result is None:
         raise HTTPException(503, "Account closure unavailable", headers={"Cache-Control": "no-store"})
     return result

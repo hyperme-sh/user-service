@@ -4,9 +4,11 @@ import os
 import uuid
 from datetime import datetime
 from typing import Literal
+from controlplane_api.config import settings
 from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from controlplane_identity.account_lifecycle import authorized_call, enforcement_enabled
+from user_service._startup_contract import TEST_ISSUER
 
 class ClosureConfirmation(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -15,6 +17,10 @@ class ClosureConfirmation(BaseModel):
 
 class OperatorClosureConfirmation(ClosureConfirmation):
     subject: str = Field(min_length=1, max_length=512)
+
+def shared_test_issuer() -> bool:
+    return (settings.keycloak_issuer or "").rstrip("/") == TEST_ISSUER
+
 
 def enabled(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"

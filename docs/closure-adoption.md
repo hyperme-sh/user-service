@@ -252,3 +252,23 @@ merged at `d6d9541b72db2eb3f86cb8aedc071794eba116e3` on 2026-11-04; its reviewed
 head remains `7356887667b0f142bac7504223ebf9446e0f5411`. Earlier open-source-PR
 notes above describe the historical adoption gate. That source merge does not
 establish component merge, hosted validation or deployment acceptance.
+
+## Shared TEST disposable renter contract
+
+The native shared TEST issuer uses disposable-only self-service closure. The
+read-only Keycloak directory client fetches the exact authenticated subject and
+requires the administrator-managed user attribute
+`account_closure_disposable_test_renter` with the single value `true`. An
+`account_closure_protected` attribute takes precedence. The identity owner must
+assign eligibility to the account created by the authorized fresh signup before
+Portal requests cleanup. Configure the eligibility attribute for administrator-only
+writes and verify that profile editing and self-registration refuse a
+caller-supplied value. Use a trusted binding to the scheduled signup rather than
+an email or username pattern. The Portal session keeps the existing self-service
+confirmation and receives no identity administration credentials.
+
+User records the verified eligibility with the durable self-service job. The
+same authenticated subject can retry after removal from the native directory.
+The shared TEST worker claims only jobs carrying that durable admission. Public
+operator clients stay unconfigured for the disposable-only Infra rollout.
+Production keeps its existing native subject and protection checks.

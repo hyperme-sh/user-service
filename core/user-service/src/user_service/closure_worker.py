@@ -21,6 +21,7 @@ from sqlalchemy.exc import ArgumentError, DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from user_service.closure_clients import ClosureOwners
+from user_service.closure_contracts import shared_test_issuer
 from user_service.closure_erasure import PersonalErasure
 from user_service.closure_idp import KeycloakClosureClient
 from user_service.closure_jobs import ClosureClaimLost, ClosureJobs
@@ -256,7 +257,8 @@ async def execute(*, max_jobs):
         ) as client:
             identity = KeycloakClosureClient(client)
             jobs = ClosureJobs(
-                async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+                async_sessionmaker(engine, expire_on_commit=False, autoflush=False),
+                disposable_test_only=shared_test_issuer(),
             )
             return await ClosureWorker(jobs, identity, ClosureOwners(client)).run(
                 max_jobs=max_jobs
