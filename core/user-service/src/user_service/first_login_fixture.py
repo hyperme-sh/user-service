@@ -22,11 +22,17 @@ def encode(value):
 
 @contextmanager
 def open_journal_directory(path):
-    path = Path(path)
-    if not path.name or path.name == '..':
-        raise ValueError('Journal must name a file')
-    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    path = Path(path).absolute()
+    if not path.name or '..' in path.parts:
+        raise ValueError('Journal must name a file without parent traversal')
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(path.anchor, flags)
     try:
+        # Keep each parent pinned while opening its child without following links.
+        for component in path.parent.parts[1:]:
+            child = os.open(component, flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
         meta = os.fstat(directory)
         if meta.st_uid != os.geteuid() or meta.st_mode & 0o077:
             raise ValueError('Private operator-owned journal directory required')
