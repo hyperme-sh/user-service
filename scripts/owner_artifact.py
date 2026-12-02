@@ -7,11 +7,12 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import secrets
 import stat
-import tempfile
 import zipfile
 
 PACKAGES = {'user-service': 'user_service', 'operator-ban-store': 'operator_ban_store'}
+MAX_DELIVERY_BYTES = 512 * 1024 * 1024
 
 
 def wheel_snapshot(raw, distribution):
@@ -58,36 +59,60 @@ def inspect(raw):
     return contract, {'schema_version': 1, 'version': versions.pop(), 'artifact_sha256': hashlib.sha256(raw).hexdigest(), 'contract_sha256': hashlib.sha256(contract).hexdigest()}
 
 
-def read_regular(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, 'rb') as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise ValueError('Expected a regular owner artifact')
-        return stream.read()
+def read_regular(path, *, directory=None, limit=MAX_DELIVERY_BYTES):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    try:
+        metadata = os.fstat(fd)
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > limit:
+            raise ValueError('Expected a regular owner artifact within the size limit')
+        with os.fdopen(fd, 'rb', closefd=False) as stream:
+            data = stream.read(metadata.st_size + 1)
+        if len(data) != metadata.st_size:
+            raise ValueError('Owner artifact changed size while being read')
+        return data
+    finally:
+        os.close(fd)
 
 
 def build(directory):
     directory = Path(directory)
-    wheels = sorted(directory.glob('*.whl'))
-    output = io.BytesIO()
-    with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_STORED) as archive:
-        for wheel in wheels:
-            member = zipfile.ZipInfo(wheel.name, date_time=(1980, 1, 1, 0, 0, 0))
-            member.create_system = 3
-            member.external_attr = 0o100644 << 16
-            archive.writestr(member, read_regular(wheel))
-    raw = output.getvalue()
-    _, evidence = inspect(raw)
-    path = directory / f"user_service-{evidence['version']}.owner.zip"
-    with tempfile.NamedTemporaryFile(dir=directory, prefix='.owner-', delete=False) as stream:
-        temporary = Path(stream.name)
+    parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        metadata = os.fstat(parent)
+        if metadata.st_uid != os.geteuid() or metadata.st_mode & 0o022:
+            raise ValueError('Expected an owner-controlled artifact directory')
+        wheels = sorted(name for name in os.listdir(parent) if name.endswith('.whl'))
+        if len(wheels) != len(PACKAGES):
+            raise ValueError('Owner archive requires exactly two wheels')
+        output = io.BytesIO()
+        remaining = MAX_DELIVERY_BYTES
+        with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_STORED) as archive:
+            for wheel in wheels:
+                member = zipfile.ZipInfo(wheel, date_time=(1980, 1, 1, 0, 0, 0))
+                member.create_system = 3
+                member.external_attr = 0o100644 << 16
+                data = read_regular(wheel, directory=parent, limit=remaining)
+                archive.writestr(member, data)
+                remaining -= len(data)
+        raw = output.getvalue()
+        if len(raw) > MAX_DELIVERY_BYTES:
+            raise ValueError('Owner archive exceeds the size limit')
+        _, evidence = inspect(raw)
+        name = f"user_service-{evidence['version']}.owner.zip"
+        temporary = '.owner-' + secrets.token_hex(16)
+        stage = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent)
         try:
-            stream.write(raw)
-            stream.flush()
-            temporary.replace(path)
+            with os.fdopen(stage, 'wb') as stream:
+                stream.write(raw)
+            os.replace(temporary, name, src_dir_fd=parent, dst_dir_fd=parent)
         finally:
-            temporary.unlink(missing_ok=True)
-    return path
+            try:
+                os.unlink(temporary, dir_fd=parent)
+            except FileNotFoundError:
+                pass
+        return directory / name
+    finally:
+        os.close(parent)
 
 
 def export(path, directory):
@@ -122,7 +147,7 @@ def verify_delivery(directory):
             or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.+-]*', p.name)
             or p.name == 'release-manifest.json' for p in entries):
         raise ValueError('Tested delivery requires flat regular files with valid unique names')
-    if sum(p.stat().st_size for p in entries) > 512 * 1024 * 1024:
+    if sum(p.stat().st_size for p in entries) > MAX_DELIVERY_BYTES:
         raise ValueError('Tested delivery exceeds the pinned publisher size limit')
 
 

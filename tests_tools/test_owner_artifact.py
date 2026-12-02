@@ -156,3 +156,27 @@ def test_export_refuses_linked_archive_input(tmp_path):
     with pytest.raises(OSError):
         owner.export(link, tmp_path / 'exported')
     assert not (tmp_path / 'exported').exists()
+
+
+def test_owner_artifact_input_is_bounded_before_reading(tmp_path):
+    artifact = tmp_path / 'artifact'
+    artifact.write_bytes(b'owner')
+    assert owner.read_regular(artifact, limit=5) == b'owner'
+    with pytest.raises(ValueError, match='size limit'):
+        owner.read_regular(artifact, limit=4)
+    with pytest.raises(ValueError, match='regular owner artifact'):
+        owner.read_regular(tmp_path)
+
+
+def test_build_requires_an_owner_controlled_directory(tmp_path):
+    dist = tmp_path / 'dist'
+    dist.mkdir(mode=0o700)
+    pair(dist)
+    alias = tmp_path / 'alias'
+    alias.symlink_to(dist, target_is_directory=True)
+    with pytest.raises(OSError):
+        owner.build(alias)
+    dist.chmod(0o770)
+    with pytest.raises(ValueError, match='owner-controlled'):
+        owner.build(dist)
+    assert not list(dist.glob('*.owner.zip'))
