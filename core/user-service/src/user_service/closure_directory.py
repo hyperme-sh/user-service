@@ -32,6 +32,7 @@ class ProtectedIdentity(RuntimeError):
 class DirectoryIdentity:
     subject: str
     enabled: bool
+    disposable_test_renter: bool = False
 
 
 def identity_record(value, subject: str) -> DirectoryIdentity:
@@ -46,7 +47,10 @@ def identity_record(value, subject: str) -> DirectoryIdentity:
     # values must not turn a protected principal into a customer deletion target.
     if "account_closure_protected" in attributes:
         raise ProtectedIdentity()
-    return DirectoryIdentity(subject, value["enabled"])
+    return DirectoryIdentity(
+        subject, value["enabled"],
+        disposable_test_renter=attributes.get("account_closure_disposable_test_renter") == ["true"],
+    )
 
 
 def identity_url(base: str, realm: str, subject: str) -> str:
