@@ -1,0 +1,44 @@
+"""The split TEST worker uses only bounded native owner operations."""
+
+import unittest
+from unittest.mock import AsyncMock, Mock
+from uuid import UUID
+
+from user_service.split_closure_finances import erase_expired, source_free
+
+
+class SplitClosureFinancesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_checks_platform_and_tenant_owners_with_same_scope(self):
+        session = AsyncMock()
+        session.execute.return_value = Mock(one=Mock(return_value=(0, False, False)))
+        scope = {"tenant": None, "subject": "renter", "closed_at": object(), "epoch": 2, "limit": 100}
+        self.assertTrue(await source_free(session, scope))
+        self.assertEqual(session.execute.await_count, 2)
+        self.assertTrue(all("payment_owner." in str(call.args[0]) for call in session.execute.await_args_list))
+        session.reset_mock()
+
+        scope = {**scope, "tenant": UUID(int=1)}
+        self.assertTrue(await source_free(session, scope))
+        calls = session.execute.await_args_list
+        self.assertEqual(len(calls), 6)
+        self.assertEqual(sum("plane_owner." in str(call.args[0]) for call in calls), 3)
+        self.assertTrue(all(call.args[1] == scope for call in calls))
+
+    async def test_matches_and_ambiguous_or_truncated_results_stop_completion(self):
+        for result in ((1, False, False), (0, True, False), (100, False, True)):
+            with self.subTest(result=result):
+                session = AsyncMock()
+                session.execute.return_value = Mock(one=Mock(return_value=result))
+                self.assertFalse(await source_free(session, {"tenant": None}))
+                self.assertEqual(session.execute.await_count, 1)
+
+    async def test_uses_only_the_owner_expiry_call_for_the_scope(self):
+        session = AsyncMock()
+        session.scalar.return_value = 1
+        self.assertEqual(await erase_expired(session, {"tenant": None}), 1)
+        self.assertIn("payment_owner.erase_test_expired_payer_risk", str(session.scalar.await_args.args[0]))
+        self.assertEqual(await erase_expired(session, {"tenant": UUID(int=1)}), 1)
+        self.assertIn("plane_owner.erase_test_expired_callback_claims", str(session.scalar.await_args.args[0]))
+        session.scalar.return_value = 2
+        with self.assertRaisesRegex(ValueError, "Invalid native split financial erasure count"):
+            await erase_expired(session, {"tenant": None})
