@@ -65,7 +65,8 @@ uv run --project core/user-service --frozen "${run_options[@]}" pytest -q core/u
 uv build core/user-service --out-dir "$scratch/dist"
 python3 scripts/verify_wheel.py "$scratch/dist"
 uv export --project core/user-service --frozen "${export_options[@]}" --no-emit-project --format requirements-txt --output-file "$scratch/requirements.txt" >/dev/null
-python3 scripts/export_selected_overrides.py > "$scratch/overrides.txt"
+# Installed artifact validation must use the Git revisions selected by the frozen lock.
+python3 scripts/export_selected_overrides.py < "$scratch/requirements.txt" > "$scratch/overrides.txt"
 install_options=(--constraint "$scratch/requirements.txt")
 if [[ -s "$scratch/overrides.txt" ]]; then
   install_options+=(--overrides "$scratch/overrides.txt")
