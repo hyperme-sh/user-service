@@ -48,23 +48,38 @@ async def test_current_tenant_actor_status_is_rechecked_before_network_grant(mon
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('profile', ['portal-media', 's3rch-statement'])
+@pytest.mark.parametrize('operation', ['mint', 'manage', 'use'])
 @pytest.mark.parametrize('change', [
     '', 'network', 'tenant', 'fixture-member', 'other-admin', 'generation',
-    'stale-seal', 'purpose', 'mixed', 'duplicate', 'inactive-owner', 'missing-grant',
+    'stale-seal', 'purpose', 'mixed', 'missing-scope', 'duplicate', 'inactive-owner', 'missing-grant',
 ])
-async def test_portal_media_key_authority_is_exact(monkeypatch, change):
+async def test_fixture_service_key_authority_is_exact(monkeypatch, profile, operation, change):
     from fastapi import HTTPException
 
-    tenant = uuid4() if change == 'tenant' else owner.PORTAL_TEST_TENANT
-    network = 'tennesseewindage' if change == 'network' else 'hyperme.sh'
+    if profile == 'portal-media':
+        tenant = owner.PORTAL_TEST_TENANT
+        network = 'hyperme.sh'
+        fixture_owner = owner.PORTAL_TEST_NETWORK_OWNER
+        scopes = ['storage:media:payload:read']
+    else:
+        tenant = UUID(owner.S3RCH_TEST_TENANT['id'])
+        network = 's3r.ch'
+        fixture_owner = owner.S3RCH_TEST_NETWORK_OWNER
+        scopes = ['acl:statements:read', 'acl:statements:write', 'storage:replays:consume']
+    if change == 'tenant':
+        tenant = uuid4()
+    if change == 'network':
+        network = 'tennesseewindage'
     subject = {
         'fixture-member': 'c92fc0dd-c922-5c71-88da-bd91b38d14a4',
         'other-admin': str(uuid4()),
-    }.get(change, owner.PORTAL_TEST_NETWORK_OWNER)
+    }.get(change, fixture_owner)
     generation = 'other' if change == 'generation' else 'test-reset-v1'
-    scopes = ['storage:media:payload:read']
     if change == 'mixed':
         scopes.append('storage:media:retire')
+    elif change == 'missing-scope':
+        scopes.pop(0)
     elif change == 'duplicate':
         scopes *= 2
 
@@ -89,7 +104,7 @@ async def test_portal_media_key_authority_is_exact(monkeypatch, change):
     query = owner.Query(
         request_id=uuid4(), subject=subject, tenant_id=tenant, network_id=network,
         scope_kind='network', generation=generation, manifest_sha256='a' * 64,
-        operation='mint', purpose='ir' if change == 'purpose' else 'service', scopes=scopes,
+        operation=operation, purpose='ir' if change == 'purpose' else 'service', scopes=scopes,
     )
     request = Request({
         'type': 'http', 'method': 'POST', 'path': '/',

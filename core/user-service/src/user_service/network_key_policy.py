@@ -26,7 +26,7 @@ _PORTAL_TEST_MEDIA_PROFILES = (
 
 def network_service_key_allowed(
     network: str, purpose: str | None, scopes: list[str], *, canonical_s3rch_test: bool = False,
-    canonical_portal_test: bool = False,
+    canonical_portal_test: bool = False, canonical_s3rch_statement_owner: bool = False,
 ) -> bool:
     """Call only after current tenant/network/admin and generation checks.
 
@@ -35,7 +35,9 @@ def network_service_key_allowed(
     media consumers use their exact declared profiles. Allocation issuance,
     retirement, observation, allocated payload, ACL media, forum statements, and vault records
     and snapshots have explicit TEST profiles. Portal TEST uses only its
-    allocation, retirement and payload profiles. None grants organization authority.
+    allocation, retirement and payload profiles. The canonical s3r.ch TEST statement
+    owner can use the exact statement and replay scopes together. None grants
+    organization authority.
     """
     if purpose != "service" or not scopes:
         return False
@@ -47,6 +49,8 @@ def network_service_key_allowed(
         return False
     if scopes == ["oracles:attest"]:
         return True
+    if len(scopes) == 3 and frozenset(scopes) == _TEST_FORUM_STATEMENT_PROFILE | _REPLAY_PROFILE:
+        return canonical_s3rch_test and canonical_s3rch_statement_owner
     if (scopes in (['storage:media:observe'], ['storage:allocations:issue'], ['storage:media:retire'],
                    ['acl:vault:statements:read'])
             or (len(scopes) == 2 and frozenset(scopes) in (_TEST_ALLOCATED_PAYLOAD, _TEST_VAULT_PROFILE,
