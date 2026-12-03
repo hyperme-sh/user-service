@@ -5,6 +5,8 @@ from __future__ import annotations
 from controlplane_identity.account_lifecycle import enforcement_enabled, service_url
 from sqlalchemy import text
 
+from user_service.closure_contracts import shared_test_issuer
+
 # The public service may read exact retirement markers for membership admission;
 # durable closure state and retirement writes belong to the private authority.
 _PRIVATE_TABLES = (
@@ -32,6 +34,13 @@ _PRIVATE_FUNCTIONS = (
     "public.payment_erase_expired_payer_risk(text,timestamp with time zone,integer)",
     "public.account_erase_personal_company_creators(text,timestamp with time zone,uuid,integer)",
 )
+_SPLIT_PRIVATE_TABLES = (
+    "user_owner.account_lifecycles",
+    "user_owner.account_lifecycle_scopes",
+    "user_owner.identity_retirements",
+    "user_owner.split_financial_sources",
+    "user_owner.split_financial_delete_permissions",
+)
 
 
 async def check_public_database(engine):
@@ -40,6 +49,13 @@ async def check_public_database(engine):
     service_url("ACCOUNT_CLOSURE_AUTHORITY_URL")
     async with engine.begin() as connection:
         await connection.execute(text("SET LOCAL statement_timeout='5000ms'"))
+        split_test = engine.url.database == "controlplane_test_v1"
+        if split_test and (not shared_test_issuer() or await connection.scalar(text(
+            "SELECT current_database()='controlplane_test_v1' AND current_schema()='user_owner'"
+        )) is not True):
+            raise RuntimeError("Canonical TEST User schema required")
+        private_tables = _SPLIT_PRIVATE_TABLES if split_test else _PRIVATE_TABLES
+        marker = "user_owner.identity_retirements" if split_test else "public.identity_retirements"
         roles = (await connection.execute(text(
             "SELECT rolname,(rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication) FROM pg_catalog.pg_roles "
             "WHERE pg_has_role(session_user,oid,'SET') OR rolname=current_user LIMIT 1001"
@@ -49,12 +65,16 @@ async def check_public_database(engine):
         for name, privileged in roles:
             if privileged:
                 raise RuntimeError("Public closure database role is privileged")
-            for table in _PRIVATE_TABLES:
+            if split_test and await connection.scalar(text(
+                "SELECT has_schema_privilege(:role,'user_owner','CREATE')"
+            ), {"role": name}) is not False:
+                raise RuntimeError("Public closure database role can create private schema objects")
+            for table in private_tables:
                 # Missing tables fail closed. Check column grants too: a grant
                 # on financial_hold alone is enough to bypass a preservation hold.
                 privileges = "INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER"
                 columns = "INSERT,UPDATE,REFERENCES"
-                if table not in {"public.identity_retirements", "public.financial_accounting_totals"}:
+                if table not in {marker, "public.financial_accounting_totals"}:
                     # Raw global lifecycle/source inventories also stay private.
                     # Retirement admission and anonymous accounting reads contain
                     # none of those resource or financial-source inventories.
@@ -65,7 +85,7 @@ async def check_public_database(engine):
                     "OR has_any_column_privilege(:role,:table,:columns)"
                 ), {"role": name, "table": table, "privileges": privileges, "columns": columns}) is not False:
                     raise RuntimeError("Public closure database role can access private state")
-            for signature in _PRIVATE_FUNCTIONS:
+            for signature in () if split_test else _PRIVATE_FUNCTIONS:
                 if await connection.scalar(text(
                     "SELECT has_function_privilege(:role,CAST(:signature AS regprocedure),'EXECUTE')"
                 ), {"role": name, "signature": signature}) is not False:
@@ -75,12 +95,17 @@ async def check_public_database(engine):
             if await connection.scalar(text(
                 "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p "
                 "JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace "
-                "WHERE n.nspname='public' AND p.prosecdef "
-                "AND p.proname ~ '^(account_|payment_|hypermesh_|platform_)' "
+                "WHERE n.nspname=ANY(CAST(:schemas AS text[])) AND p.prosecdef "
+                "AND p.proname ~ :pattern "
                 "AND has_function_privilege(:role,p.oid,'EXECUTE'))"
-            ), {"role": name}) is not False:
+            ), {
+                "role": name,
+                "schemas": ["user_owner", "payment_owner", "plane_owner"] if split_test else ["public"],
+                "pattern": r"^(account_|split_financial_|discover_.*closure_sources$|erase_test_)"
+                if split_test else r"^(account_|payment_|hypermesh_|platform_)",
+            }) is not False:
                 raise RuntimeError("Public closure database role can execute native definer work")
         if await connection.scalar(text(
-            "SELECT has_table_privilege(current_user,'public.identity_retirements','SELECT')"
-        )) is not True:
+            "SELECT has_table_privilege(current_user,:marker,'SELECT')"
+        ), {"marker": marker}) is not True:
             raise RuntimeError("Public closure database role cannot read retirement markers")
