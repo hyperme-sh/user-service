@@ -32,6 +32,18 @@ def test_invalid_role_names_cannot_change_the_plan(role):
         plan.render_sql(role, "test")
 
 
+def test_canonical_test_role_only_grants_native_user_relations():
+    statements = plan.render_sql("private_worker", "controlplane_test_v1", canonical_test=True)
+    assert "current_database() <> 'controlplane_test_v1'" in statements
+    assert "SELECT test_authority.require_test_database();" in statements
+    assert "NOBYPASSRLS" in statements
+    assert "user_owner.identity_retirements" in statements
+    assert "user_owner.account_lifecycle_scopes" in statements
+    assert all(schema not in statements for schema in ("public.", "payment_owner.", "plane_owner."))
+    with pytest.raises(ValueError, match="Choose one TEST schema contract"):
+        plan.render_sql("private_worker", "controlplane_test_v1", canonical_test=True, test_retention=True)
+
+
 @pytest.mark.parametrize("test_retention", [False, True])
 async def test_private_role_plan_closes_real_profile_without_source_dml(
     jobs, jobs_url, monkeypatch, test_retention
