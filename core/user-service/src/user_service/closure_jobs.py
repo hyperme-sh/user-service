@@ -474,8 +474,8 @@ class ClosureJobs:
     async def reconcile_split_financial_scope(self, work, tenant):
         """Inspect current native rows after applying the scoped expiry operations."""
         from user_service.split_closure_finances import (
-            LOCK_SCOPE,
             erase_expired,
+            lock_scope,
             scope_values,
             source_free,
         )
@@ -487,7 +487,7 @@ class ClosureJobs:
             scope = scope_values(observed, tenant)
             # The coordinator takes the producer and identity locks before the
             # row lock. Verify the worker claim under that same transaction.
-            await session.execute(LOCK_SCOPE, scope)
+            await lock_scope(session, scope)
             row = await self.owned(session, work)
             if scope_values(row, tenant) != scope:
                 raise ClosureClaimLost("Closure scope is no longer current")

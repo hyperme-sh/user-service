@@ -4,10 +4,18 @@ import unittest
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
-from user_service.split_closure_finances import erase_expired, source_free
+from user_service.split_closure_finances import erase_expired, lock_scope, source_free
 
 
 class SplitClosureFinancesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_takes_native_coordinator_locks_with_existing_worker_grant(self):
+        session = AsyncMock()
+        scope = {"tenant": None, "subject": "renter", "closed_at": object(), "epoch": 2, "limit": 100}
+        await lock_scope(session, scope)
+        call = session.execute.await_args
+        self.assertIn("payment_owner.discover_billing_closure_sources", str(call.args[0]))
+        self.assertIs(call.args[1], scope)
+
     async def test_checks_platform_and_tenant_owners_with_same_scope(self):
         session = AsyncMock()
         session.execute.return_value = Mock(one=Mock(return_value=(0, False, False)))

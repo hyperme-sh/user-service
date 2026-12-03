@@ -18,13 +18,6 @@ _TENANT_DISCOVERY = _PLATFORM_DISCOVERY + (
     ("plane_owner.discover_inherited_plane_closure_sources", True),
 )
 
-LOCK_SCOPE = text("""
-    SELECT user_owner.account_lock_split_financial_scope(
-        :subject, :closed_at, CAST(:tenant AS uuid), :epoch
-    )
-""")
-
-
 def scope_values(row, tenant):
     if row.closed_at is None or row.state not in {"closed", "deleting"}:
         raise ValueError("Verified split closure scope required")
@@ -35,6 +28,16 @@ def scope_values(row, tenant):
         "epoch": row.financial_epoch,
         "limit": BATCH_SIZE,
     }
+
+
+async def lock_scope(session, scope):
+    # The billing entry point obtains the coordinator locks even for an empty
+    # scope. The worker needs only its existing native EXECUTE grant.
+    await session.execute(text("""
+        SELECT matched FROM payment_owner.discover_billing_closure_sources(
+            :subject, :closed_at, CAST(:tenant AS uuid), :epoch, 1
+        )
+    """), scope)
 
 
 async def source_free(session, scope):
