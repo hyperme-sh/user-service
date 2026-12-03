@@ -3,7 +3,7 @@
 import unittest
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 from uuid import UUID
 
 from user_service.split_closure_finances import erase_expired, lock_scope, source_free
@@ -14,27 +14,40 @@ class SplitClosureFinancesTests(unittest.IsolatedAsyncioTestCase):
         from user_service.closure_worker import ClosureWorker
 
         tenant = UUID(int=1)
-        work = Mock(state="closed")
+        work = Mock(state="closed", subject="renter", effects={"identity": {"disabled": True}})
         jobs = AsyncMock()
         jobs.start_erasure.return_value = work
         jobs.completed_tenants = Mock(return_value=[tenant])
         jobs.profiles_erased.return_value = work
-        worker = ClosureWorker(jobs, Mock(), Mock(), split_test=True)
+        jobs.scope_view.return_value = {"effects": {"hypermesh": {"model_ids": []}}}
+        jobs.effect.return_value = work
+        identity = AsyncMock()
+        owners = AsyncMock()
+        owners.purge_models.return_value = {"complete": True, "revisions": 0}
+        worker = ClosureWorker(jobs, identity, owners, split_test=True)
 
         jobs.reconcile_split_financial_scope.side_effect = [False, True]
         await worker._dispatch(work)
         self.assertEqual([call.args[1] for call in jobs.reconcile_split_financial_scope.await_args_list], [None, tenant])
         jobs.purge_profile.assert_not_awaited()
+        identity.delete.assert_not_awaited()
         jobs.release.assert_awaited_once_with(work, error="owner_unavailable")
 
         jobs.reset_mock()
         jobs.reconcile_split_financial_scope.side_effect = [True, True]
-        await worker._dispatch(work)
-        self.assertEqual([call.args[1] for call in jobs.purge_profile.await_args_list], [None, tenant])
-        self.assertTrue(all(call.kwargs == {"split_test": True} for call in jobs.purge_profile.await_args_list))
+        with patch("user_service.verification_erasure.erase_verification", return_value={"not_configured": True}):
+            await worker._dispatch(work)
+        self.assertEqual(jobs.purge_profile.await_args_list, [
+            call(work, split_test=True), call(work, tenant, split_test=True),
+        ])
         jobs.profiles_erased.assert_awaited_once_with(work)
+        owners.purge_keys.assert_awaited_once_with(work, tenant)
+        owners.purge_models.assert_awaited_once_with(work, tenant, after=None)
+        identity.delete.assert_awaited_once_with("renter", disable_receipt=True)
         jobs.finish_source_free.assert_not_awaited()
-        jobs.effect.assert_not_awaited()
+        jobs.erase_payment_access.assert_not_awaited()
+        jobs.erase_host_associations.assert_not_awaited()
+        jobs.effect.assert_awaited_once_with(work, "identity_erasure", {"complete": True})
         jobs.test_data_enabled.assert_not_awaited()
         jobs.release.assert_awaited_once_with(work, error="owner_unavailable")
 

@@ -188,27 +188,12 @@ class ClosureWorker:
         self.personal = PersonalErasure(jobs, identity, owners)
         self.split_test = split_test
 
-    async def _erase_split_profiles(self, work):
-        work = await self.jobs.start_erasure(work)
-        scopes = (None, *self.jobs.completed_tenants(work))
-        ready = True
-        for tenant in scopes:
-            if not await self.jobs.reconcile_split_financial_scope(work, tenant):
-                ready = False
-        if ready:
-            for tenant in scopes:
-                await self.jobs.purge_profile(work, tenant, split_test=True)
-            work = await self.jobs.profiles_erased(work)
-        # The remaining personal owners and final completion need their own
-        # split-schema calls. A removed User profile cannot stand in for them.
-        await self.jobs.release(work, error="owner_unavailable")
-
     async def _dispatch(self, work):
         if work.state == "closing":
             await self.processor.close(work)
         elif work.state in {"closed", "deleting"}:
             if self.split_test:
-                await self._erase_split_profiles(work)
+                await self.personal.erase(work, split_test=True)
                 return
             test_data = await self.jobs.test_data_enabled()
             if test_data:
