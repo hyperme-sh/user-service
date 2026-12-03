@@ -103,7 +103,9 @@ def disposable_account_required() -> HTTPException:
 
 
 async def submit(store: ClosureJobs, subject: str, actor: str, source: str) -> LifecycleStatus:
-    disposable_test_only = source == "self_service" and shared_test_issuer()
+    disposable_test_only = shared_test_issuer()
+    if disposable_test_only and (source != "self_service" or actor != subject):
+        raise disposable_account_required()
     # Close this transaction before provider I/O. Retried roots remain readable
     # after native identity deletion; a missing provider account creates no root.
     existing = await read_status(store, subject, disposable_test_only=disposable_test_only)
