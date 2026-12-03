@@ -79,7 +79,7 @@ else
   uv pip install --python "$scratch/venv/bin/python" "${install_options[@]}" "$scratch"/dist/*.whl
 fi
 mkdir -p "$scratch/owner"
-cp -R core/user-service/tests core/user-service/scripts "$scratch/owner/"
+cp -R core/user-service/tests core/user-service/scripts core/user-service/uv.lock "$scratch/owner/"
 (cd "$scratch" && "$scratch/venv/bin/python" -I -m pytest -c /dev/null -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function --junitxml="$scratch/wheel.xml" owner/tests)
 uv run --project core/user-service --frozen "${run_options[@]}" python - "$scratch" <<'PY'
 import pathlib, sys, tarfile
