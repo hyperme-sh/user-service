@@ -13,6 +13,7 @@ from user_service import key_authority as owner
 @pytest.mark.parametrize("scopes", [["storage:objects:read"], ["storage:records:read"],
     ["storage:media:observe"], ["storage:allocations:issue"], ["storage:media:retire"],
     ["storage:media:payload:read", "storage:media:payload:write"], ["acl:media:read", "acl:media:write"],
+    ["acl:statements:read", "acl:statements:write", "storage:replays:consume"],
     ["storage:replays:consume"], ["storage:objects:read", "storage:objects:write", "storage:media:read", "storage:media:write"]])
 @pytest.mark.parametrize('operation',['read','mint','manage','use'])
 @pytest.mark.parametrize('canonical_test', [True, False])
@@ -39,6 +40,7 @@ async def test_current_tenant_actor_status_is_rechecked_before_network_grant(mon
     test_only = operation != 'read' and scopes in (
         ['storage:media:observe'], ['storage:allocations:issue'], ['storage:media:retire'],
         ['storage:media:payload:read', 'storage:media:payload:write'], ['acl:media:read', 'acl:media:write'],
+        ['acl:statements:read', 'acl:statements:write', 'storage:replays:consume'],
     )
     assert (await owner.lookup(body,request,Response()))['allowed'] is (canonical_test or not test_only)
     active.assert_awaited_once_with(session,tenant,'network-admin')
@@ -50,9 +52,9 @@ async def test_current_tenant_actor_status_is_rechecked_before_network_grant(mon
 @pytest.mark.asyncio
 @pytest.mark.parametrize('change', [
     '', 'network', 'tenant', 'fixture-member', 'other-admin', 'generation',
-    'stale-seal', 'purpose', 'mixed', 'duplicate', 'inactive-owner', 'missing-grant',
+    'stale-seal', 'purpose', 'mixed', 'foreign-scope', 'duplicate', 'inactive-owner', 'missing-grant',
 ])
-async def test_portal_media_key_authority_is_exact(monkeypatch, change):
+async def test_portal_media_key_authority_checks_each_scope(monkeypatch, change):
     from fastapi import HTTPException
 
     tenant = uuid4() if change == 'tenant' else owner.PORTAL_TEST_TENANT
@@ -65,6 +67,8 @@ async def test_portal_media_key_authority_is_exact(monkeypatch, change):
     scopes = ['storage:media:payload:read']
     if change == 'mixed':
         scopes.append('storage:media:retire')
+    elif change == 'foreign-scope':
+        scopes.append('storage:media:observe')
     elif change == 'duplicate':
         scopes *= 2
 
@@ -101,4 +105,4 @@ async def test_portal_media_key_authority_is_exact(monkeypatch, change):
             await owner.lookup(query, request, Response())
         assert refused.value.status_code == 403
     else:
-        assert (await owner.lookup(query, request, Response()))['allowed'] is (change == '')
+        assert (await owner.lookup(query, request, Response()))['allowed'] is (change in ('', 'mixed'))
