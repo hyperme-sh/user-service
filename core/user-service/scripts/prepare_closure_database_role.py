@@ -24,7 +24,7 @@ _FUNCTIONS = (
 )
 
 
-def render_sql(role, database, *, test_retention=False):
+def render_sql(role, database, *, test_retention=False, canonical_test=False):
     if type(test_retention) is not bool:
         raise ValueError("Explicit boolean TEST retention selection required")
     if not isinstance(role, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", role):
@@ -34,6 +34,27 @@ def render_sql(role, database, *, test_retention=False):
     ):
         raise ValueError("An exact lowercase PostgreSQL database name is required")
     target = f'"{role}"'
+    if canonical_test:
+        if test_retention:
+            raise ValueError("Choose one TEST schema contract")
+        return "\n".join((
+            "BEGIN;",
+            f"DO $$ BEGIN IF current_database() <> '{database}' THEN RAISE EXCEPTION 'Wrong closure database'; END IF; END $$;",
+            "SELECT test_authority.require_test_database();",
+            f"CREATE ROLE {target} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;",
+            f'GRANT CONNECT ON DATABASE "{database}" TO {target};',
+            f"GRANT USAGE ON SCHEMA user_owner TO {target};",
+            f"GRANT SELECT ON user_owner.tenants TO {target};",
+            f"GRANT SELECT, UPDATE ON user_owner.users TO {target};",
+            f"GRANT SELECT, INSERT ON user_owner.identity_retirements TO {target};",
+            f"GRANT SELECT, INSERT, UPDATE ON user_owner.account_lifecycles, user_owner.account_lifecycle_scopes TO {target};",
+            (
+                "GRANT SELECT, DELETE ON user_owner.user_preferences, user_owner.user_password_resets, "
+                "user_owner.user_magic_links, user_owner.user_group_memberships, user_owner.user_passkeys, "
+                f"user_owner.user_passkey_challenges, user_owner.user_wallet_bindings TO {target};"
+            ),
+            "COMMIT;",
+        )) + "\n"
     statements = [
         "BEGIN;",
         # CREATE fails if the role already exists: never reuse unknown grants.
@@ -78,14 +99,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--role", required=True)
     parser.add_argument("--database", required=True)
-    parser.add_argument(
+    layout = parser.add_mutually_exclusive_group()
+    layout.add_argument(
         "--test-retention",
         action="store_true",
         help="Private TEST financial erasure grants; requires an already configured TEST database",
     )
+    layout.add_argument(
+        "--canonical-test",
+        action="store_true",
+        help="Restricted User grants for the canonical TEST split database",
+    )
     args = parser.parse_args()
     try:
-        plan = render_sql(args.role, args.database, test_retention=args.test_retention)
+        plan = render_sql(args.role, args.database, test_retention=args.test_retention, canonical_test=args.canonical_test)
     except ValueError as error:
         parser.error(str(error))
     print(plan, end="")
