@@ -13,13 +13,6 @@ resolution-markers = [
     "python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
-[manifest]
-
-[[manifest.dependency-metadata]]
-name = "auth-service"
-version = "0.2.5"
-requires-dist = ["controlplane-events @ git+https://github.com/hyperme-sh/controlplane-events.git@v0.1.2", "controlplane-tenancy @ git+https://github.com/hyperme-sh/controlplane-tenancy.git@v0.14.0", "controlplane-db @ git+https://github.com/hyperme-sh/controlplane-db.git@v0.1.0", "controlplane-api @ git+https://github.com/hyperme-sh/controlplane-api.git@v0.23.0", "controlplane-identity @ git+https://github.com/hyperme-sh/controlplane-identity.git@v0.15.0", "controlplane-core @ git+https://github.com/hyperme-sh/controlplane-core.git@v0.1.2", "httpx>=0.28.1", "bcrypt>=4.2.0"]
-
 [[package]]
 name = "agent-detector"
 version = "2.0.0"
@@ -335,7 +328,7 @@ wheels = [
 [[package]]
 name = "auth-service"
 version = "0.2.5"
-source = { git = "https://github.com/hyperme-sh/auth-service.git?rev=v0.2.5#5232d36500fbe1cf2364ed49f7d4120cd1e3230a" }
+source = { git = "https://github.com/hyperme-sh/auth-service.git?rev=v0.2.5#83d4c0960c8a3dc87475f803ce1bbb0e6611849f" }
 dependencies = [
     { name = "bcrypt" },
     { name = "controlplane-api" },
@@ -2711,7 +2704,7 @@ wheels = [
 [[package]]
 name = "operator-ban-store"
 version = "0.1.2"
-source = { git = "https://github.com/hyperme-sh/user-service.git?subdirectory=core%2Fuser-service%2Fcontracts&rev=v0.1.2#668bfd051d602c2cfeb7b4c294749b555575f990" }
+source = { git = "https://github.com/hyperme-sh/user-service.git?subdirectory=core%2Fuser-service%2Fcontracts&rev=v0.1.2#1df5b174befc501fd09b671f8e077b8793d661d7" }
 dependencies = [
     { name = "sqlalchemy" },
 ]
