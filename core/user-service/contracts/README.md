@@ -15,9 +15,8 @@ The package follows the shared 0.24 release line. The `operator-ban-store-v0`
 source interface remains unchanged and is independent of transport wire versions.
 
 Run `bash scripts/check-package.sh` with a disposable `TEST_DATABASE_URL` for
-source, installed-wheel and rebuilt-sdist PostgreSQL/RLS consumers. Hosted PR
-checks use `--fixtures` with a verified published database wheel; the manifest
-binds it to the declared immutable pin and frozen lock. Fixtures are test-only
-and excluded from distributions. Main retains its scoped private-dependency
-installation path. Full user-service and downstream integrations have separate
-qualification; this library does not establish their acceptance.
+source, installed-wheel and rebuilt-sdist PostgreSQL/RLS consumers. The checks
+use the verified database fixture with migration resources. The manifest binds
+it to the declared pin and frozen lock. The fixture is test-only and excluded
+from distributions. The normal invocation checks that the lock is current.
+Hosted PR checks use `--fixtures` and verify the fixture against the frozen lock.
