@@ -84,3 +84,16 @@ def test_scopes_cannot_cross_network_or_key_purpose(network, purpose, scopes):
     assert not network_service_key_allowed(
         network, purpose, scopes, canonical_s3rch_test=True, canonical_portal_test=True,
     )
+
+
+def test_signup_scope_is_exclusive_to_the_canonical_test_statement_broker():
+    profile = [
+        "acl:statements:read", "acl:statements:write",
+        "acl:statements:test-signup", "storage:replays:consume",
+    ]
+    assert network_service_key_allowed("s3r.ch", "service", profile, canonical_s3rch_test=True)
+    assert not network_service_key_allowed("s3r.ch", "service", profile)
+    assert not network_service_key_allowed("s3r.ch", "other", profile, canonical_s3rch_test=True)
+    assert not network_service_key_allowed("hyperme.sh", "service", profile, canonical_portal_test=True)
+    for scopes in (profile[1:], profile[:-1], profile + ["storage:media:read"], [profile[2]]):
+        assert not network_service_key_allowed("s3r.ch", "service", scopes, canonical_s3rch_test=True)
