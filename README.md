@@ -239,8 +239,9 @@ The dedicated `/api/v1/internal/key-authority` receiver checks the live authorit
 seal and current identity/membership in a read-only transaction. Its purpose
 credential authorizes no directory writes. Organization keys currently require
 empty explicit scope lists; their purpose selects renter, IR or service access.
-The only nonempty supported list is `oracles:attest` for a service key held by the
-current s3r.ch network admin. Arbitrary client-supplied scope names are refused.
+A network administrator's service key can carry a nonempty set of distinct
+scopes. The key authority checks every requested scope against that network and
+tenant's allowed scopes. An unknown or unauthorized scope denies the request.
 
 ### Existing self profile
 
@@ -255,20 +256,17 @@ Network administrators without a tenant profile receive 404.
 
 ### s3r.ch tenant storage keys
 
-The current key-owner authority permits the active `s3r.ch` network administrator
-to mint, manage and use service keys carrying a nonempty subset of
-`storage:objects:read`, `storage:objects:write` and `storage:objects:delete`,
-or a nonempty subset of `storage:records:read`, `storage:records:write` and
-`storage:records:delete` for named cache records. Object and record scopes cannot
-be combined in one key. The canonical s3r.ch TEST tenant also supports a
-separate vault service key with exactly `storage:vault:read` and
-`storage:vault:write`.
-Every decision still checks the current tenant/network mapping, authority
-configuration generation and administrator grant. Losing that grant denies
-subsequent key use. Organization, renter and IR keys cannot acquire these scopes.
-Storage and Oracles scopes cannot be mixed; the existing `oracles:attest` service
-key remains separate. These scopes authorize the tenant's opaque object or named record API,
-not storage configuration or an end user's SociACL object access.
+An active s3r.ch network administrator can mint, manage and use service keys with
+any authorized combination of object, named record, media, replay consumption,
+and Oracles attestation scopes. The canonical s3r.ch TEST tenant also has
+explicit vault, ACL, and additional media scopes. For example, its forum service
+credential can request `acl:statements:read`, `acl:statements:write` and
+`storage:replays:consume` together.
+
+Every decision checks the current tenant/network mapping, active administrator
+grant and authority configuration generation. Losing the grant denies subsequent
+key use. Organization, renter and IR keys cannot acquire network service-key
+scopes.
 
 This policy installs no credentials and enables no media consumer. It supplies
 the owner contract needed by `FyberLabs/s3r.ch#300` and

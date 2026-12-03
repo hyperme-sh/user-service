@@ -126,7 +126,8 @@ async def test_storage_service_key_requires_current_s3rch_network_admin(key_fact
     assert (await query(s,c,subject='payer',**selected)).json()['allowed'] is False
     assert (await query(s,c,subject='org-admin',**selected)).json()['allowed'] is False
     assert (await query(s,c,subject='other-network-admin',**{**selected,'scope_kind':'organization','organization_id':str(s.org)})).json()['allowed'] is False
-    assert (await query(s,c,subject='other-network-admin',**{**selected,'scopes':scopes+['oracles:attest']})).json()['allowed'] is False
+    assert (await query(s,c,subject='other-network-admin',**{**selected,'scopes':scopes+['oracles:attest']})).json()['allowed'] is True
+    assert (await query(s,c,subject='other-network-admin',**{**selected,'scopes':scopes+['acl:statements:read']})).json()['allowed'] is False
     assert (await query(s,c,subject='other-network-admin',**{**selected,'manifest_sha256':'f'*64})).status_code == 403
 
 
