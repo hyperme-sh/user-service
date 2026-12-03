@@ -6,20 +6,21 @@ import re
 import hashlib
 import os
 from pathlib import Path
+import tomllib
+from urllib.parse import parse_qs, urlsplit
 import pytest
 
 
 
-def assert_private_provenance(name, revision):
+def assert_private_provenance(name, revision, locked_revision=None, repository=None):
     installed = distribution(name)
     direct = json.loads(installed.read_text('direct_url.json'))
     fixture_manifest = os.environ.get('DEPENDENCY_FIXTURE_MANIFEST')
     if not fixture_manifest:
         vcs = direct['vcs_info']
-        if revision.startswith('v'):
-            assert vcs.get('requested_revision') == revision
-        else:
-            assert vcs['commit_id'] == revision
+        assert direct['url'] == repository
+        assert vcs['commit_id'] == locked_revision
+        assert vcs.get('requested_revision') in {revision, locked_revision}
         return
     manifest = Path(fixture_manifest)
     records = json.loads(manifest.read_text())['dependencies']
@@ -38,32 +39,57 @@ def assert_private_provenance(name, revision):
 def test_runtime_layout_and_exact_private_dependencies():
     package = distribution('user-service')
     assert find_spec('user_service.app').origin.endswith('/user_service/app.py')
-    # Each direct private dependency is immutable and agrees with the package
-    # actually installed, including dependencies selected transitively by core.
-    pins = {}
+    lock = tomllib.loads((Path(__file__).resolve().parents[1] / 'uv.lock').read_text())
+    sources = {entry['name']: entry['source']['git'] for entry in lock['package']
+               if 'git' in entry['source']}
+    fixture_manifest = os.environ.get('DEPENDENCY_FIXTURE_MANIFEST')
+    pins = set()
     for requirement in package.requires:
-        match = re.match(
-            r'([\w-]+) @ git\+https://github.com/hyperme-sh/[^@]+@((?:v\d+\.\d+\.\d+|[0-9a-f]{40}))(?:#.*)?$',
+        match = re.fullmatch(
+            r'([\w-]+) @ git\+(https://github.com/hyperme-sh/[^@]+)@((?:v\d+\.\d+\.\d+|[0-9a-f]{40}))',
             requirement,
         )
         if match:
-            name, pin = match.groups()
-            fixture_manifest = os.environ.get('DEPENDENCY_FIXTURE_MANIFEST')
+            name, repository, pin = match.groups()
+            source = urlsplit(sources[name])
+            assert source._replace(query='', fragment='').geturl() == repository
+            assert parse_qs(source.query)['rev'] == [pin]
+            assert re.fullmatch('[0-9a-f]{40}', source.fragment)
             if fixture_manifest:
-                records = json.loads(Path(fixture_manifest).read_text())['dependencies']
-                record, = [r for r in records if r['distribution'] == name]
-                assert_private_provenance(name, record['artifact_revision'])
-                pins[name] = record['artifact_revision']
+                assert_private_provenance(name, source.fragment)
             else:
-                assert_private_provenance(name, pin)
-                pins[name] = json.loads(distribution(name).read_text('direct_url.json'))['vcs_info']['commit_id']
-    assert {'auth-service', 'controlplane-core', 'controlplane-db', 'controlplane-identity', 'controlplane-tenancy'} <= pins.keys()
+                assert_private_provenance(name, pin, source.fragment, repository)
+            pins.add(name)
+    assert {'auth-service', 'controlplane-core', 'controlplane-db', 'controlplane-identity', 'controlplane-tenancy'} <= pins
 
 
 def test_flags_are_opt_in_by_default(monkeypatch):
     from controlplane_identity.account_lifecycle import enforcement_enabled
     monkeypatch.delenv('ACCOUNT_CLOSURE_ENFORCEMENT_ENABLED', raising=False)
     assert enforcement_enabled() is False
+
+
+@pytest.mark.parametrize(('requested', 'commit', 'matches_lock'), [
+    ('v0.2.5', 'a' * 40, True),
+    ('a' * 40, 'a' * 40, True),
+    ('v0.2.5', 'b' * 40, False),
+    ('b' * 40, 'b' * 40, False),
+])
+def test_vcs_provenance_preserves_the_frozen_commit(monkeypatch, requested, commit, matches_lock):
+    from types import SimpleNamespace
+    repository = 'https://github.com/hyperme-sh/auth-service.git'
+    direct = {
+        'url': repository,
+        'vcs_info': {'requested_revision': requested, 'commit_id': commit},
+    }
+    monkeypatch.delenv('DEPENDENCY_FIXTURE_MANIFEST', raising=False)
+    monkeypatch.setitem(assert_private_provenance.__globals__, 'distribution',
+                        lambda _: SimpleNamespace(read_text=lambda _: json.dumps(direct)))
+    if not matches_lock:
+        with pytest.raises(AssertionError):
+            assert_private_provenance('auth-service', 'v0.2.5', 'a' * 40, repository)
+    else:
+        assert_private_provenance('auth-service', 'v0.2.5', 'a' * 40, repository)
 
 
 @pytest.mark.parametrize('tamper', ['none', 'digest', 'revision', 'url'])
