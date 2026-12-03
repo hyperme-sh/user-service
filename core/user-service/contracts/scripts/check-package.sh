@@ -15,10 +15,12 @@ fixture_paths=$(python3 scripts/verify_dependency_fixtures.py "$PWD")
 mapfile -t fixture_wheels <<< "$fixture_paths"
 uv sync --frozen --python 3.13 --no-build --no-install-project --no-install-package controlplane-db
 uv pip install --python "${UV_PROJECT_ENVIRONMENT:-$PWD/.venv}/bin/python" --no-build --no-deps --reinstall "${fixture_wheels[@]}"
-PYTHONPATH="$PWD/src" uv run --frozen --no-sync pytest
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 uv build --out-dir "$scratch/dist"
+# Source checks import the checkout and verify the distribution's actual metadata.
+uv pip install --python "${UV_PROJECT_ENVIRONMENT:-$PWD/.venv}/bin/python" --no-build --no-deps "$scratch"/dist/*.whl
+PYTHONPATH="$PWD/src" uv run --frozen --no-sync pytest
 uv run --frozen --no-sync python scripts/verify_wheel.py "$scratch/dist"
 uv run --frozen --no-sync pytest -q tests_tools
 uv export --frozen --no-emit-package controlplane-db --no-emit-project --format requirements-txt --output-file "$scratch/requirements.txt" >/dev/null
