@@ -156,3 +156,91 @@ def test_export_refuses_linked_archive_input(tmp_path):
     with pytest.raises(OSError):
         owner.export(link, tmp_path / 'exported')
     assert not (tmp_path / 'exported').exists()
+
+
+def test_owner_artifact_input_is_bounded_before_reading(tmp_path):
+    artifact = tmp_path / 'artifact'
+    artifact.write_bytes(b'owner')
+    assert owner.read_regular(artifact, limit=5) == b'owner'
+    with pytest.raises(ValueError, match='size limit'):
+        owner.read_regular(artifact, limit=4)
+    with pytest.raises(ValueError, match='regular owner artifact'):
+        owner.read_regular(tmp_path)
+
+
+def test_build_requires_an_owner_controlled_directory(tmp_path):
+    dist = tmp_path / 'dist'
+    dist.mkdir(mode=0o700)
+    pair(dist)
+    alias = tmp_path / 'alias'
+    alias.symlink_to(dist, target_is_directory=True)
+    with pytest.raises(OSError):
+        owner.build(alias)
+    dist.chmod(0o770)
+    with pytest.raises(ValueError, match='owner-controlled'):
+        owner.build(dist)
+    assert not list(dist.glob('*.owner.zip'))
+
+
+@pytest.fixture
+def job_directories(tmp_path, monkeypatch):
+    artifacts = tmp_path / 'dist'
+    artifacts.mkdir(mode=0o700)
+    qualification = tmp_path / 'qualification'
+    monkeypatch.setenv('SERVICE_ARTIFACT_DIR', str(artifacts))
+    monkeypatch.setenv('OWNER_QUALIFICATION_DIR', str(qualification))
+    return artifacts, qualification
+
+
+def test_cli_preserves_job_archive_and_qualification_contract(job_directories, capsys):
+    artifacts, qualification = job_directories
+    pair(artifacts)
+
+    owner.main(['build', str(artifacts)])
+    archive = Path(capsys.readouterr().out.strip())
+    assert archive == artifacts / 'user_service-0.1.0.owner.zip'
+    owner.main(['qualify', str(archive), str(qualification), 'a' * 40])
+    owner.main(['verify-delivery', str(artifacts)])
+
+    assert (qualification / 'contract.json').read_bytes() == owner.inspect(archive.read_bytes())[0]
+    assert (qualification / 'release.json').is_file()
+
+
+@pytest.mark.parametrize('command', ['build', 'verify-delivery'])
+def test_cli_rejects_other_artifact_directories(job_directories, command):
+    artifacts, _ = job_directories
+    other = artifacts.with_name('other')
+    other.mkdir()
+    pair(other)
+
+    with pytest.raises(SystemExit, match='2'):
+        owner.main([command, str(other)])
+    assert not list(other.glob('*.owner.zip'))
+
+
+def test_cli_export_rejects_archives_outside_job_directory(job_directories):
+    artifacts, qualification = job_directories
+    other = artifacts.with_name('other')
+    other.mkdir()
+    pair(other)
+    archive = owner.build(other)
+
+    with pytest.raises(ValueError, match='configured artifact directory'):
+        owner.main(['export', str(archive), str(qualification)])
+    assert not qualification.exists()
+
+
+def test_cli_export_rejects_archive_symlink_and_other_output_directory(job_directories):
+    artifacts, qualification = job_directories
+    pair(artifacts)
+    archive = owner.build(artifacts)
+    link = artifacts / 'linked.owner.zip'
+    link.symlink_to(archive.name)
+    other = qualification.with_name('other')
+
+    with pytest.raises(OSError):
+        owner.main(['export', str(link), str(qualification)])
+    with pytest.raises(SystemExit, match='2'):
+        owner.main(['export', str(archive), str(other)])
+    assert not qualification.exists()
+    assert not other.exists()
