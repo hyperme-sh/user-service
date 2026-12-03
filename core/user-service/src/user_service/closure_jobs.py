@@ -481,6 +481,7 @@ class ClosureJobs:
         )
 
         async with self.transaction(tenant) as session:
+            await session.execute(text("SET LOCAL search_path TO pg_catalog, user_owner, pg_temp"))
             observed = await session.get(AccountLifecycle, work.subject)
             if observed is None or observed.closed_at != work.closed_at:
                 raise ClosureClaimLost("Closure scope is no longer current")

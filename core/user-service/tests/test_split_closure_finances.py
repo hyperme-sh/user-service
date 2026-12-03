@@ -1,6 +1,8 @@
 """The split TEST worker uses only bounded native owner operations."""
 
 import unittest
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
@@ -8,6 +10,29 @@ from user_service.split_closure_finances import erase_expired, lock_scope, sourc
 
 
 class SplitClosureFinancesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_store_must_own_the_claim_before_native_erasure(self):
+        from user_service.closure_jobs import ClosureClaimLost, ClosureJobs
+
+        session = AsyncMock()
+        session.get.return_value = Mock(
+            subject="renter", closed_at=datetime.now(UTC), state="deleting", financial_epoch=2,
+        )
+        work = Mock(subject="renter", closed_at=session.get.return_value.closed_at)
+        store = ClosureJobs(None)
+
+        @asynccontextmanager
+        async def transaction(tenant):
+            self.assertIsNone(tenant)
+            yield session
+
+        store.transaction = transaction
+        store.owned = AsyncMock(side_effect=ClosureClaimLost("claim was replaced"))
+        with self.assertRaises(ClosureClaimLost):
+            await store.reconcile_split_financial_scope(work, None)
+        session.scalar.assert_not_awaited()
+        self.assertIn("user_owner", str(session.execute.await_args_list[0].args[0]))
+        self.assertIn("discover_billing_closure_sources", str(session.execute.await_args_list[1].args[0]))
+
     async def test_takes_native_coordinator_locks_with_existing_worker_grant(self):
         session = AsyncMock()
         scope = {"tenant": None, "subject": "renter", "closed_at": object(), "epoch": 2, "limit": 100}
