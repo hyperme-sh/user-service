@@ -42,6 +42,15 @@ class SelectedOverrideTests(unittest.TestCase):
         project.write_text('[tool.uv]\noverride-dependencies=["--index-url=invalid"]\n')
         with self.assertRaises(ValueError):module.selected(project)
 
+    def test_frozen_git_pins_replace_tag_overrides_without_overriding_registry_packages(self):
+        project = self.root / 'pyproject.toml'
+        project.write_text('[tool.uv]\noverride-dependencies=["Fixture_Auth @ git+https://example.org/auth.git@v1", "dependency==2"]\n')
+        auth_pin = 'fixture-auth @ git+https://example.org/auth.git@' + 'a' * 40
+        contract_pin = 'fixture-contract @ git+https://example.org/owner.git@' + 'b' * 40 + '#subdirectory=contracts'
+        frozen = [auth_pin, contract_pin, 'dependency==2.1', 'other @ git+https://example.org/other.git@v1']
+
+        self.assertEqual(module.selected(project, frozen), ['dependency==2', auth_pin, contract_pin])
+
     def test_selected_direct_url_overrides_transitive_pin_in_wheel_and_rebuilt_install(self):
         old=wheel(self.root/'old','fixture-events','old')
         new=wheel(self.root/'selected','fixture-events','selected')
