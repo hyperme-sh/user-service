@@ -18,6 +18,14 @@ _TENANT_DISCOVERY = _PLATFORM_DISCOVERY + (
     ("plane_owner.discover_inherited_plane_closure_sources", True),
 )
 
+_SCOPED_SIGNATURE = "(text,timestamptz,uuid,bigint,integer)"
+WORKER_FUNCTIONS = (
+    *(name + _SCOPED_SIGNATURE for name, _ in _TENANT_DISCOVERY),
+    "payment_owner.erase_test_expired_payer_risk(text,timestamptz,bigint)",
+    "plane_owner.erase_test_expired_callback_claims" + _SCOPED_SIGNATURE,
+)
+
+
 def scope_values(row, tenant):
     if row.closed_at is None or row.state not in {"closed", "deleting"}:
         raise ValueError("Verified split closure scope required")

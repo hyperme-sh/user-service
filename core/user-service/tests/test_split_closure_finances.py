@@ -10,6 +10,34 @@ from user_service.split_closure_finances import erase_expired, lock_scope, sourc
 
 
 class SplitClosureFinancesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_split_worker_reconciles_every_scope_before_removing_profiles(self):
+        from user_service.closure_worker import ClosureWorker
+
+        tenant = UUID(int=1)
+        work = Mock(state="closed")
+        jobs = AsyncMock()
+        jobs.start_erasure.return_value = work
+        jobs.completed_tenants = Mock(return_value=[tenant])
+        jobs.profiles_erased.return_value = work
+        worker = ClosureWorker(jobs, Mock(), Mock(), split_test=True)
+
+        jobs.reconcile_split_financial_scope.side_effect = [False, True]
+        await worker._dispatch(work)
+        self.assertEqual([call.args[1] for call in jobs.reconcile_split_financial_scope.await_args_list], [None, tenant])
+        jobs.purge_profile.assert_not_awaited()
+        jobs.release.assert_awaited_once_with(work, error="owner_unavailable")
+
+        jobs.reset_mock()
+        jobs.reconcile_split_financial_scope.side_effect = [True, True]
+        await worker._dispatch(work)
+        self.assertEqual([call.args[1] for call in jobs.purge_profile.await_args_list], [None, tenant])
+        self.assertTrue(all(call.kwargs == {"split_test": True} for call in jobs.purge_profile.await_args_list))
+        jobs.profiles_erased.assert_awaited_once_with(work)
+        jobs.finish_source_free.assert_not_awaited()
+        jobs.effect.assert_not_awaited()
+        jobs.test_data_enabled.assert_not_awaited()
+        jobs.release.assert_awaited_once_with(work, error="owner_unavailable")
+
     async def test_split_profile_preserves_aliases_if_any_original_scope_has_sources(self):
         from user_service.closure_jobs import ClosureJobs
 

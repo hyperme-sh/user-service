@@ -5,7 +5,9 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, Mock, patch
 
 from user_service.closure_public_database import check_public_database
-from user_service.closure_worker import WorkerUnavailable, check_authority_database, closure_engine
+from user_service.closure_worker import (
+    WorkerUnavailable, check_authority_database, check_split_worker_database, closure_engine,
+)
 
 
 class SplitClosurePublicRoleTests(unittest.IsolatedAsyncioTestCase):
@@ -56,6 +58,29 @@ class SplitClosurePublicRoleTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SplitClosureAuthorityRoleTests(unittest.IsolatedAsyncioTestCase):
+    @patch("user_service.closure_worker.check_authority_database", new_callable=AsyncMock)
+    async def test_worker_requires_native_calls_and_refuses_direct_source_access(self, authority):
+        connection = AsyncMock()
+        connection.scalar.return_value = True
+
+        @asynccontextmanager
+        async def begin():
+            yield connection
+
+        engine = Mock(begin=begin)
+        await check_split_worker_database(engine)
+        authority.assert_awaited_once_with(engine)
+        query, parameters = connection.scalar.await_args.args
+        self.assertIn("has_any_column_privilege", str(query))
+        self.assertIn("to_regprocedure", str(query))
+        self.assertEqual(len(parameters["signatures"]), 8)
+        self.assertNotIn("public.", str(parameters))
+        self.assertIn("account_require_split_financial_coverage()", str(connection.execute.await_args.args[0]))
+
+        connection.scalar.return_value = False
+        with self.assertRaises(WorkerUnavailable):
+            await check_split_worker_database(engine)
+
     @patch("user_service.closure_worker.shared_test_issuer", return_value=True)
     @patch("user_service.closure_worker.create_async_engine")
     def test_private_engine_sets_only_the_user_schema(self, create, _issuer):
