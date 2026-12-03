@@ -755,14 +755,30 @@ class ClosureJobs:
             target.effects = effects
             return copy.deepcopy(receipt)
 
-    async def purge_profile(self, work, tenant=None):
+    async def purge_profile(self, work, tenant=None, *, split_test=False):
         from controlplane_tenancy.account_profile import purge_retired_profile
 
         async with self.transaction(tenant) as session:
-            await session.execute(
-                text("SELECT public.account_require_financial_inventory(:s,:at)"),
-                {"s": work.subject, "at": work.closed_at},
-            )
+            if split_test:
+                from user_service.split_closure_finances import scope_values, source_free
+
+                await session.execute(text("SET LOCAL search_path TO pg_catalog, user_owner, pg_temp"))
+                observed = await session.get(AccountLifecycle, work.subject)
+                if observed is None or observed.closed_at != work.closed_at:
+                    raise ClosureClaimLost("Closure scope is no longer current")
+                # Check every original scope while the native registry and
+                # identity locks are held through the profile transaction.
+                original_tenants = self.completed_tenants(view(observed))
+                if tenant is not None and tenant not in original_tenants:
+                    raise ValueError("Profile is outside the original closure scope")
+                for original_tenant in (None, *original_tenants):
+                    if not await source_free(session, scope_values(observed, original_tenant)):
+                        raise ValueError("Current native financial sources prevent profile erasure")
+            else:
+                await session.execute(
+                    text("SELECT public.account_require_financial_inventory(:s,:at)"),
+                    {"s": work.subject, "at": work.closed_at},
+                )
             await lock_identity(session, work.subject)
             row = await self.owned(session, work)
             if (

@@ -3,13 +3,38 @@
 import unittest
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID
 
 from user_service.split_closure_finances import erase_expired, lock_scope, source_free
 
 
 class SplitClosureFinancesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_split_profile_preserves_aliases_if_any_original_scope_has_sources(self):
+        from user_service.closure_jobs import ClosureJobs
+
+        tenant, other = UUID(int=1), UUID(int=2)
+        closed_at = datetime.now(UTC)
+        session = AsyncMock()
+        session.get.return_value = Mock(
+            subject="renter", closed_at=closed_at, state="deleting", financial_epoch=2,
+            effects={"scope_discovery": True, "scope_tenants": [str(tenant), str(other)]},
+        )
+        work = Mock(subject="renter", closed_at=closed_at)
+        store = ClosureJobs(None)
+
+        @asynccontextmanager
+        async def transaction(selected_tenant):
+            self.assertEqual(selected_tenant, tenant)
+            yield session
+
+        store.transaction = transaction
+        with patch("user_service.split_closure_finances.source_free", side_effect=[True, True, False]) as scan:
+            with self.assertRaisesRegex(ValueError, "sources prevent profile erasure"):
+                await store.purge_profile(work, tenant, split_test=True)
+        self.assertEqual([call.args[1]["tenant"] for call in scan.await_args_list], [None, tenant, other])
+        self.assertEqual(session.execute.await_count, 1)
+
     async def test_store_must_own_the_claim_before_native_erasure(self):
         from user_service.closure_jobs import ClosureClaimLost, ClosureJobs
 
