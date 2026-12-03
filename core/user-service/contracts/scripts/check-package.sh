@@ -13,9 +13,9 @@ if (( $# > 1 )); then echo 'Unexpected arguments' >&2; exit 2; fi
 # The runtime DB wheel omits the migration resources used to create test databases.
 fixture_paths=$(python3 scripts/verify_dependency_fixtures.py "$PWD")
 mapfile -t fixture_wheels <<< "$fixture_paths"
-uv sync --frozen --python 3.13 --no-install-package controlplane-db
-uv pip install --python "${UV_PROJECT_ENVIRONMENT:-$PWD/.venv}/bin/python" --no-deps --reinstall "${fixture_wheels[@]}"
-uv run --frozen --no-sync pytest
+uv sync --frozen --python 3.13 --no-build --no-install-project --no-install-package controlplane-db
+uv pip install --python "${UV_PROJECT_ENVIRONMENT:-$PWD/.venv}/bin/python" --no-build --no-deps --reinstall "${fixture_wheels[@]}"
+PYTHONPATH="$PWD/src" uv run --frozen --no-sync pytest
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 uv build --out-dir "$scratch/dist"
@@ -24,7 +24,7 @@ uv run --frozen --no-sync pytest -q tests_tools
 uv export --frozen --no-emit-package controlplane-db --no-emit-project --format requirements-txt --output-file "$scratch/requirements.txt" >/dev/null
 uv venv --python 3.13 "$scratch/venv"
 uv pip sync --python "$scratch/venv/bin/python" "$scratch/requirements.txt"
-uv pip install --python "$scratch/venv/bin/python" --no-deps "${fixture_wheels[@]}"
+uv pip install --python "$scratch/venv/bin/python" --no-build --no-deps "${fixture_wheels[@]}"
 uv pip install --python "$scratch/venv/bin/python" --constraint "$scratch/requirements.txt" "$scratch"/dist/*.whl
 cp -R tests "$scratch/"
 (cd "$scratch" && "$scratch/venv/bin/python" -I -m pytest -c /dev/null tests)
