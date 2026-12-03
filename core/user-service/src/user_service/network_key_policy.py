@@ -31,6 +31,15 @@ _S3RCH_TEST_SCOPES = _PORTAL_TEST_SCOPES | {
 }
 
 
+_S3RCH_TEST_SIGNUP_SCOPE = "acl:statements:test-signup"
+_S3RCH_TEST_SIGNUP_BROKER = frozenset({
+    _S3RCH_TEST_SIGNUP_SCOPE,
+    "acl:statements:read",
+    "acl:statements:write",
+    "storage:replays:consume",
+})
+
+
 def network_service_key_allowed(
     network: str, purpose: str | None, scopes: list[str], *, canonical_s3rch_test: bool = False,
     canonical_portal_test: bool = False,
@@ -39,6 +48,9 @@ def network_service_key_allowed(
     requested = frozenset(scopes)
     if purpose != "service" or not requested or len(requested) != len(scopes):
         return False
+
+    if _S3RCH_TEST_SIGNUP_SCOPE in requested:
+        return network == "s3r.ch" and canonical_s3rch_test and requested == _S3RCH_TEST_SIGNUP_BROKER
 
     if network == "s3r.ch":
         allowed = _S3RCH_SCOPES
