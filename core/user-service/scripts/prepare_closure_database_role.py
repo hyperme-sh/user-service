@@ -44,6 +44,8 @@ def render_sql(role, database, *, test_retention=False, canonical_test=False):
             f"CREATE ROLE {target} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;",
             f'GRANT CONNECT ON DATABASE "{database}" TO {target};',
             f"GRANT USAGE ON SCHEMA user_owner TO {target};",
+            f"GRANT USAGE ON SCHEMA test_authority TO {target};",
+            f"GRANT EXECUTE ON FUNCTION test_authority.require_test_database() TO {target};",
             f"GRANT SELECT ON user_owner.tenants TO {target};",
             f"GRANT SELECT, UPDATE ON user_owner.users TO {target};",
             f"GRANT SELECT, INSERT ON user_owner.identity_retirements TO {target};",

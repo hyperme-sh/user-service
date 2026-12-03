@@ -37,6 +37,7 @@ def test_canonical_test_role_only_grants_native_user_relations():
     assert "current_database() <> 'controlplane_test_v1'" in statements
     assert "SELECT test_authority.require_test_database();" in statements
     assert "NOBYPASSRLS" in statements
+    assert 'GRANT EXECUTE ON FUNCTION test_authority.require_test_database() TO "private_worker"' in statements
     assert "user_owner.identity_retirements" in statements
     assert "user_owner.account_lifecycle_scopes" in statements
     assert all(schema not in statements for schema in ("public.", "payment_owner.", "plane_owner."))
