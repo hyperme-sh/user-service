@@ -428,6 +428,74 @@ async def test_global_identity_disable_refuses_still_active_org_membership(autho
     )
 
 
+async def test_member_listing_accepts_the_organization_session_issued_by_auth(authority, monkeypatch):
+    import httpx
+    from api.core import config
+    from auth_service import outbox, scoped_session
+    from auth_service.deps import get_access_token_claims
+    from fastapi import FastAPI
+    from user_service.app import create_app
+    from user_service.scoped_authority import tenant_network
+
+    s = authority
+    generation = "test-member-list"
+    digest = "a" * 64
+    async with s.maker() as db, db.begin():
+        await db.execute(
+            text(
+                "INSERT INTO authority_fixture_generation "
+                "(generation,manifest_sha256,subjects_sha256,source_sha) "
+                "VALUES (:generation,:digest,:digest,:source)"
+            ),
+            {"generation": generation, "digest": digest, "source": "b" * 40},
+        )
+        network = await tenant_network(db, s.tenant)
+
+    async def verified_identity():
+        return {"sub": "org-admin", "azp": "controlplane-frontend", "amr": ["pwd"]}
+
+    async def current_scope(subject, tenant, organization):
+        assert (subject, tenant, organization) == ("org-admin", s.tenant, s.org)
+        return scoped_session.ScopeGrant(
+            subject=subject, user_id=s.users[subject], network_id=network, tenant_id=tenant,
+            organization_id=organization, role="admin", can_purchase=True,
+            generation=generation, manifest_sha256=digest,
+        )
+
+    async def publish_auth_event(**_):
+        return None
+
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
+    monkeypatch.setattr(scoped_session, "current_scope", current_scope)
+    monkeypatch.setattr(outbox, "publish_auth_event", publish_auth_event)
+    shared_key = "fixture-canonical-session-key-" + "a" * 32
+    monkeypatch.setattr(config.settings, "api_key_exchange_jwt_secret", shared_key)
+
+    auth = FastAPI()
+    auth.include_router(scoped_session.router, prefix="/auth")
+    auth.dependency_overrides[get_access_token_claims] = verified_identity
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=auth), base_url="http://auth.test") as client:
+        issued = await client.post("/auth/scoped-session", json={
+            "tenant_id": str(s.tenant), "organization_id": str(s.org),
+        })
+    assert issued.status_code == 200
+
+    user = create_app(test_event_sink=[])
+    user.state.session_maker = s.maker
+    headers = {"Authorization": "Bearer " + issued.json()["access_token"], "X-Tenant-ID": str(s.tenant)}
+    own = f"/api/v1/organizations/{s.org}/members"
+    other = f"/api/v1/organizations/{s.other}/members"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=user), base_url="http://user.test") as client:
+        result = await client.get(own, headers=headers)
+        assert result.status_code == 200
+        assert result.json()["organization_id"] == str(s.org)
+        assert (await client.get(other, headers=headers)).status_code == 403
+
+        # The valid session is refused if issuer and verifier disagree on their key.
+        monkeypatch.setattr(config.settings, "api_key_exchange_jwt_secret", "different-fixture-key-" + "e" * 32)
+        assert (await client.get(own, headers=headers)).status_code == 401
+
+
 async def test_signed_org_selection_limits_even_two_current_memberships(
     authority, authority_http
 ):
