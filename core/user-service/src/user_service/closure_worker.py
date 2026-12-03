@@ -26,7 +26,7 @@ from user_service.closure_erasure import PersonalErasure
 from user_service.closure_idp import KeycloakClosureClient
 from user_service.closure_jobs import ClosureClaimLost, ClosureJobs
 from user_service.closure_processor import ClosureProcessor
-from user_service.split_closure_finances import WORKER_FUNCTIONS
+from user_service.split_closure_finances import worker_ready
 
 HEARTBEAT_SECONDS = 15
 SPLIT_TEST_DATABASE = "controlplane_test_v1"
@@ -177,30 +177,8 @@ async def check_split_worker_database(engine):
     await check_authority_database(engine)
     async with engine.begin() as connection:
         await connection.execute(text("SET LOCAL statement_timeout='5000ms'"))
-        allowed = await connection.scalar(text("""
-            SELECT NOT EXISTS (
-                SELECT 1 FROM unnest(CAST(:signatures AS text[])) AS required(signature)
-                WHERE has_function_privilege(current_user, to_regprocedure(required.signature), 'EXECUTE')
-                    IS DISTINCT FROM true
-            ) AND NOT EXISTS (
-                SELECT 1 FROM pg_roles AS role
-                CROSS JOIN pg_namespace AS owner
-                WHERE (pg_has_role(session_user, role.oid, 'SET') OR role.rolname = current_user)
-                  AND owner.nspname IN ('user_owner', 'payment_owner', 'plane_owner')
-                  AND (has_schema_privilege(role.oid, owner.oid, 'CREATE') OR EXISTS (
-                      SELECT 1 FROM pg_class AS source
-                      WHERE source.relnamespace = owner.oid AND source.relkind IN ('r', 'p', 'v', 'm', 'f')
-                        AND (owner.nspname <> 'user_owner' OR source.relname IN (
-                            'split_financial_sources', 'split_financial_delete_permissions'
-                        ))
-                        AND (has_table_privilege(role.oid, source.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-                             OR has_any_column_privilege(role.oid, source.oid, 'SELECT,INSERT,UPDATE,REFERENCES'))
-                  ))
-            )
-        """), {"signatures": list(WORKER_FUNCTIONS)})
-        if allowed is not True:
+        if not await worker_ready(connection):
             raise WorkerUnavailable()
-        await connection.execute(text("SELECT user_owner.account_require_split_financial_coverage()"))
 
 
 class ClosureWorker:

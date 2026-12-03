@@ -26,6 +26,37 @@ WORKER_FUNCTIONS = (
 )
 
 
+async def worker_ready(connection):
+    """Verify the effective worker role and the database's current owner coverage."""
+    allowed = await connection.scalar(text("""
+        SELECT has_schema_privilege(current_user, 'payment_owner', 'USAGE')
+        AND has_schema_privilege(current_user, 'plane_owner', 'USAGE')
+        AND NOT EXISTS (
+            SELECT 1 FROM unnest(CAST(:signatures AS text[])) AS required(signature)
+            WHERE has_function_privilege(current_user, to_regprocedure(required.signature), 'EXECUTE')
+                IS DISTINCT FROM true
+        ) AND NOT EXISTS (
+            SELECT 1 FROM pg_roles AS role
+            CROSS JOIN pg_namespace AS owner
+            WHERE (pg_has_role(session_user, role.oid, 'SET') OR role.rolname = current_user)
+              AND owner.nspname IN ('user_owner', 'payment_owner', 'plane_owner')
+              AND (has_schema_privilege(role.oid, owner.oid, 'CREATE') OR EXISTS (
+                  SELECT 1 FROM pg_class AS source
+                  WHERE source.relnamespace = owner.oid AND source.relkind IN ('r', 'p', 'v', 'm', 'f')
+                    AND (owner.nspname <> 'user_owner' OR source.relname IN (
+                        'split_financial_sources', 'split_financial_delete_permissions'
+                    ))
+                    AND (has_table_privilege(role.oid, source.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                         OR has_any_column_privilege(role.oid, source.oid, 'SELECT,INSERT,UPDATE,REFERENCES'))
+              ))
+        )
+    """), {"signatures": list(WORKER_FUNCTIONS)})
+    if allowed is not True:
+        return False
+    await connection.execute(text("SELECT user_owner.account_require_split_financial_coverage()"))
+    return True
+
+
 def scope_values(row, tenant):
     if row.closed_at is None or row.state not in {"closed", "deleting"}:
         raise ValueError("Verified split closure scope required")
