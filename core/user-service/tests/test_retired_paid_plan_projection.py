@@ -1,5 +1,3 @@
-
-from controlplane_events.routing_consumer import dispatch_controlplane_envelope
 """Real company projection after native profile erasure does not restore its creator."""
 
 import uuid
@@ -16,6 +14,7 @@ from api.usecases.subscription_plan_service import SubscriptionPlanService
 from api.usecases.tenant_service import TenantService
 from controlplane_events.envelope import ControlPlaneEventEnvelope
 from controlplane_events.payloads.payment_events import PaymentSucceededPayload
+from controlplane_events.routing_consumer import dispatch_controlplane_envelope
 from sqlalchemy import text
 from test_closure_inventory import closed_person
 from test_closure_jobs import jobs as jobs  # noqa: PLC0414
@@ -61,15 +60,15 @@ async def test_paid_projection_after_real_profile_purge_preserves_company_and_fi
         # does not hand that historical reference back as a live customer.
         return InvoiceEntitlement(eligible=True, user_id=None)
 
-    monkeypatch.setattr(target, 'get_session_maker', lambda: store.maker)
     monkeypatch.setattr(target, 'invoice_entitlement', entitlement)
     monkeypatch.setattr(target, 'container', MagicMock(resolve=lambda cls: subscription if cls is SubscriptionPlanService else tenant_service))
-    consumer = target.build_payment_succeeded_consumer('postgresql://localhost/unused')
+    consumer = target.build_payment_succeeded_consumer(store.maker.kw['bind'])
     envelope = ControlPlaneEventEnvelope(event_type='payment.succeeded.v3', service='payment-service', tenant_id=tenant,
         payload=PaymentSucceededPayload(tenant_id=tenant, billing_record_id=records[0], user_id=uuid.uuid4(),
                                       currency='usd', amount_cents=100).to_envelope_payload())
     for _ in range(2):
-        await dispatch_controlplane_envelope(envelope.model_dump_json().encode(), consumer.routes)
+        async with consumer.engine.begin():
+            await dispatch_controlplane_envelope(envelope.model_dump_json().encode(), consumer.routes)
     async with store.transaction(tenant) as session:
         row = (await session.execute(text('SELECT id,user_id,plan_level,is_trial FROM subscription_plans WHERE tenant_id=:t'), values)).one()
         assert row.user_id is None and row.plan_level == {'premium': 2} and not row.is_trial

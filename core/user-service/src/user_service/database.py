@@ -15,7 +15,7 @@ def create_runtime_engine(database_url: str) -> AsyncEngine:
         connect_args = {
             "prepared_statement_cache_size": 0,
             "statement_cache_size": 0,
-            "prepared_statement_name_func": str,
+            "prepared_statement_name_func": lambda: "",
         }
     return create_async_engine(
         url,

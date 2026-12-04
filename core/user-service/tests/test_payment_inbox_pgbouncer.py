@@ -4,13 +4,14 @@ import asyncio
 import json
 import os
 import uuid
-from importlib.resources import files
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from api.infrastructure.persistence.db_session import get_db_session
 from asgi_lifespan import LifespanManager
+from controlplane_api import audit_files
 from controlplane_api.config import settings
 from controlplane_events.envelope import ControlPlaneEventEnvelope
 from controlplane_events.owner_schema import migrate
@@ -29,7 +30,7 @@ async def test_two_concurrent_paid_inbox_deliveries_commit_through_two_backends(
         migrate(
             direct,
             revision="0001_owner_schema",
-            ddl=files("user_service").joinpath("migrations/0001.sql").read_text(),
+            ddl=Path(__file__).with_name("fixtures").joinpath("owner-schema.sql").read_text(),
         )
         with direct.begin() as db:
             db.execute(
@@ -38,6 +39,10 @@ async def test_two_concurrent_paid_inbox_deliveries_commit_through_two_backends(
             )
     finally:
         direct.dispose()
+
+    audit_dir = tmp_path / "audit"
+    audit_dir.mkdir(mode=0o700)
+    monkeypatch.setattr(audit_files, "directory", lambda: audit_dir)
 
     token_file = tmp_path / "producer-tokens.json"
     token_file.write_text(json.dumps({"payment-service": "test-payment-producer"}))
