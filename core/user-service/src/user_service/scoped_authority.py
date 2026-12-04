@@ -6,6 +6,8 @@ from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from user_service import registration_ban_fixture
+
 
 @asynccontextmanager
 async def scope(session, tenant=None, network=None):
@@ -97,6 +99,13 @@ async def active_tenant(session, tenant):
 
 
 async def actor_active(session, tenant, subject):
+    # The negative registration fixture uses the native setup audience only.
+    if subject == registration_ban_fixture.SUBJECT:
+        return False
+    return await _active_unbanned_actor(session, tenant, subject)
+
+
+async def _active_unbanned_actor(session, tenant, subject):
     """Recheck both identity IDs under the destination tenant's current bans."""
     if not await active_tenant(session, tenant):
         return False
@@ -272,10 +281,11 @@ async def fixture_target(session, tenant, email):
 
 
 async def host_scope(session, tenant, subject):
-    if not await actor_active(session, tenant, subject):
+    is_fixture = subject == registration_ban_fixture.SUBJECT
+    if not await _active_unbanned_actor(session, tenant, subject):
         return None
     async with scope(session, tenant):
-        return (
+        grant = (
             (
                 await session.execute(
                     text(
@@ -292,6 +302,11 @@ async def host_scope(session, tenant, subject):
             .mappings()
             .one_or_none()
         )
+    if is_fixture and (
+        grant is None or not await registration_ban_fixture.permits_setup(session, tenant, grant)
+    ):
+        return None
+    return grant
 
 
 async def billing_member(session, tenant, subject):

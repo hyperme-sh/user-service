@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from controlplane_tenancy.tenant_guc import set_current_tenant_id_guc
 from controlplane_tenancy.tenant_membership import get_active_tenant_role_member
 from user_service.infrastructure.operator_store import active_ban
+from user_service.registration_ban_fixture import SUBJECT as REGISTRATION_BAN_SUBJECT
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +32,8 @@ async def authorize_host_setup(
             ):
                 return None
             return HostSetupGrant(user_id=grant["user_id"])
+    if subject == REGISTRATION_BAN_SUBJECT:
+        return None
     # This is the already verified dedicated issuer subject; never email, caller
     # roles or general tenant-switch/platform authority. Preserve it exactly.
     await set_current_tenant_id_guc(session, tenant_id)

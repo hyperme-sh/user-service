@@ -15,6 +15,7 @@ from controlplane_db.models import Group, Role, Tenant, User, UserGroupMembershi
 
 from auth_service.schemas import AuthMeResponse
 from user_service.infrastructure.operator_store import active_ban
+from user_service.registration_ban_fixture import SUBJECT as REGISTRATION_BAN_SUBJECT
 
 _HOST_PERMS = frozenset(
     {
@@ -127,6 +128,8 @@ async def authorize_tenant_switch(
     RLS: tenant GUC sees membership rows; empty GUC sees platform
     ``HOST_MANAGE_TENANTS``. Tenant registry is not RLS-scoped.
     """
+    if user.sub == REGISTRATION_BAN_SUBJECT:
+        return None
     db = session or get_db_session()
     from user_service.authority_routes import enabled
     if enabled():

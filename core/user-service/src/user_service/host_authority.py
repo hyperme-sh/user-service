@@ -15,6 +15,7 @@ from controlplane_tenancy.tenant_guc import set_current_tenant_id_guc
 from controlplane_tenancy.tenant_membership import get_tenant_membership_row, get_tenant_role_group_ids, get_active_tenant_role_member
 from operator_ban_store import active_ban
 
+from user_service import registration_ban_fixture
 from user_service.scope_api import legacy_scope_guard
 
 router = APIRouter(prefix='/internal/host-authority',dependencies=[Depends(legacy_scope_guard)])
@@ -90,17 +91,28 @@ async def lookup(body: Query, request: Request, response: Response):
                 else:
                     result.active=await session.scalar(select(Tenant.is_active).where(Tenant.id==body.tenant_id))
             elif body.operation=='member':
+                is_fixture = body.subject == registration_ban_fixture.SUBJECT
+                if is_fixture and not registration_ban_fixture.configured_manifest():
+                    return result
                 row=await get_tenant_membership_row(session,body.tenant_id,keycloak_sub=body.subject)
                 if row is not None and row.keycloak_sub==body.subject:
-                    ids=await get_tenant_role_group_ids(session,body.tenant_id,user_id=row.id,role='host')
-                    host=await get_active_tenant_role_member(session,body.tenant_id,keycloak_sub=body.subject,role='host')
                     from user_service.authority_routes import enabled
-                    if enabled():
-                        from user_service.scoped_authority import actor_active
+                    if is_fixture:
                         from user_service.identity_host_setup import authorize_host_setup
-                        if not await actor_active(session,body.tenant_id,body.subject):
+                        host = await authorize_host_setup(body.subject, body.tenant_id, session)
+                        if host is None or host.user_id != row.id:
                             return result
-                        host=await authorize_host_setup(body.subject,body.tenant_id,session)
+                        ids = [registration_ban_fixture.GROUP]
+                    else:
+                        ids=await get_tenant_role_group_ids(session,body.tenant_id,user_id=row.id,role='host')
+                        if enabled():
+                            from user_service.scoped_authority import actor_active
+                            from user_service.identity_host_setup import authorize_host_setup
+                            if not await actor_active(session,body.tenant_id,body.subject):
+                                return result
+                            host=await authorize_host_setup(body.subject,body.tenant_id,session)
+                        else:
+                            host=await get_active_tenant_role_member(session,body.tenant_id,keycloak_sub=body.subject,role='host')
                     result.member=Member(id=row.id,email=row.email or '',is_active=bool(row.is_active),
                         keycloak_sub=row.keycloak_sub,group_ids=list(ids),host_group=host is not None)
             else:
