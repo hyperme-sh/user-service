@@ -38,6 +38,13 @@ _S3RCH_TEST_SIGNUP_BROKER = frozenset({
     "acl:statements:write",
     "storage:replays:consume",
 })
+_S3RCH_TEST_ROSTER_BROKER = _S3RCH_TEST_SIGNUP_BROKER | {
+    "acl:delegations:read",
+    "acl:delegations:write",
+    "storage:records:read",
+    "storage:records:write",
+    "storage:records:delete",
+}
 
 
 def network_service_key_allowed(
@@ -50,7 +57,11 @@ def network_service_key_allowed(
         return False
 
     if _S3RCH_TEST_SIGNUP_SCOPE in requested:
-        return network == "s3r.ch" and canonical_s3rch_test and requested == _S3RCH_TEST_SIGNUP_BROKER
+        return (
+            network == "s3r.ch"
+            and canonical_s3rch_test
+            and requested in (_S3RCH_TEST_SIGNUP_BROKER, _S3RCH_TEST_ROSTER_BROKER)
+        )
 
     if network == "s3r.ch":
         allowed = _S3RCH_SCOPES

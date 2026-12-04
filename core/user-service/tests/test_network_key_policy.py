@@ -97,3 +97,24 @@ def test_signup_scope_is_exclusive_to_the_canonical_test_statement_broker():
     assert not network_service_key_allowed("hyperme.sh", "service", profile, canonical_portal_test=True)
     for scopes in (profile[1:], profile[:-1], profile + ["storage:media:read"], [profile[2]]):
         assert not network_service_key_allowed("s3r.ch", "service", scopes, canonical_s3rch_test=True)
+
+
+def test_only_canonical_test_can_issue_the_complete_roster_broker():
+    profile = [
+        "acl:statements:read", "acl:statements:write",
+        "acl:statements:test-signup", "storage:replays:consume",
+        "acl:delegations:read", "acl:delegations:write",
+        "storage:records:read", "storage:records:write", "storage:records:delete",
+    ]
+    assert network_service_key_allowed("s3r.ch", "service", profile, canonical_s3rch_test=True)
+    assert network_service_key_allowed("s3r.ch", "service", profile[::-1], canonical_s3rch_test=True)
+    assert not network_service_key_allowed("s3r.ch", "service", profile)
+    assert not network_service_key_allowed("s3r.ch", "renter", profile, canonical_s3rch_test=True)
+    assert not network_service_key_allowed("hyperme.sh", "service", profile, canonical_portal_test=True)
+    for index in range(len(profile)):
+        incomplete = profile[:index] + profile[index + 1:]
+        assert not network_service_key_allowed("s3r.ch", "service", incomplete, canonical_s3rch_test=True)
+    for additional in ("storage:objects:read", "acl:delegations:read"):
+        assert not network_service_key_allowed(
+            "s3r.ch", "service", profile + [additional], canonical_s3rch_test=True,
+        )
