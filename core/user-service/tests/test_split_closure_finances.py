@@ -68,7 +68,7 @@ class SplitClosureFinancesTests(unittest.IsolatedAsyncioTestCase):
     async def test_finalization_retains_denial_keys_and_requires_current_owner_zero(self):
         from user_service.closure_jobs import ClosureJobs, ClosureWork
 
-        tenant, key = UUID(int=1), str(UUID(int=2))
+        tenant, key, lease = UUID(int=1), str(UUID(int=2)), str(UUID(int=4))
         now = datetime.now(UTC)
         effects = {
             "scope_discovery": True, "scope_tenants": [str(tenant)], "personal_owners_erased": True,
@@ -80,7 +80,8 @@ class SplitClosureFinancesTests(unittest.IsolatedAsyncioTestCase):
         scope = Mock(effects={
             "profile_inventory_complete": True, "profile_erasure": {"complete": True},
             "api_keys": {"keys": [{"id": key, "fingerprint": "fp", "personal": "remove"}]},
-            "hypermesh": {"lease_ids": []}, "gateway_roster": ["remove"],
+            "hypermesh": {"lease_ids": [lease], "tickets_revoked": True, "new_selling_disabled": True},
+            "gateway_roster": ["remove"],
         })
         session = AsyncMock()
         store = ClosureJobs(None)
@@ -109,6 +110,9 @@ class SplitClosureFinancesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(root.financial_deleted_at, now)
         self.assertIsNone(root.claim_id)
         self.assertEqual(scope.effects["api_keys"], {"keys": [{"id": key, "fingerprint": "fp"}]})
+        self.assertEqual(scope.effects["hypermesh"], {
+            "lease_ids": [lease], "tickets_revoked": True, "new_selling_disabled": True,
+        })
         self.assertNotIn("gateway_roster", scope.effects)
 
     async def test_split_profile_preserves_aliases_if_any_original_scope_has_sources(self):

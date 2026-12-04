@@ -604,24 +604,29 @@ class ClosureJobs:
             for tenant in tenants:
                 await set_current_tenant_id_guc(session, tenant)
                 scope = await session.get(AccountLifecycleScope, (tenant, work.subject), with_for_update=True)
-                if scope is None or scope.effects.get("hypermesh", {}).get("lease_ids") != []:
-                    return False
+                if scope is None:
+                    raise ValueError("Complete split tenant cleanup required")
                 keys = scope.effects.get("api_keys", {}).get("keys")
+                plane = scope.effects.get("hypermesh", {})
+                leases = plane.get("lease_ids")
                 if (not isinstance(keys, list) or scope.effects.get("profile_inventory_complete") is not True
-                        or scope.effects.get("profile_erasure", {}).get("complete") is not True):
+                        or scope.effects.get("profile_erasure", {}).get("complete") is not True
+                        or not isinstance(leases, list)
+                        or plane.get("tickets_revoked") is not True
+                        or plane.get("new_selling_disabled") is not True):
                     raise ValueError("Complete split tenant cleanup required")
                 denials = [{key: entry[key] for key in ("id", "fingerprint") if entry.get(key) is not None}
                            for entry in keys]
                 for entry in denials:
                     uuid.UUID(entry["id"])
-                compact.append((tenant, scope, denials))
+                compact.append((tenant, scope, denials, [str(uuid.UUID(lease)) for lease in leases]))
 
-            for tenant, scope, denials in compact:
+            for tenant, scope, denials, leases in compact:
                 await set_current_tenant_id_guc(session, tenant)
                 scope.effects = {
                     "profile_inventory_complete": True,
                     "api_keys": {"keys": denials},
-                    "hypermesh": {"lease_ids": []},
+                    "hypermesh": {"lease_ids": leases, "tickets_revoked": True, "new_selling_disabled": True},
                 }
                 await session.flush()
             await set_current_tenant_id_guc(session, None)
