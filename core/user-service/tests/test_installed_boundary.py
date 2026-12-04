@@ -35,6 +35,24 @@ def assert_private_provenance(name, revision, *, locked_commit=None):
     assert hashlib.sha256(wheel.read_bytes()).hexdigest() == record['sha256']
 
 
+def locked_git_revision(source, declared_pin, override=None):
+    git_source = urlsplit(source)
+    assert re.fullmatch('[0-9a-f]{40}', git_source.fragment)
+    if override is None:
+        expected_pin = declared_pin
+    else:
+        # uv records overrides separately from the wheel's declared requirement.
+        # An override must select the same repository and the exact locked commit.
+        override_source = urlsplit(override)
+        assert override_source._replace(query='', fragment='') == git_source._replace(
+            query='', fragment=''
+        )
+        expected_pin = git_source.fragment
+        assert parse_qs(override_source.query)['rev'] == [expected_pin]
+    assert parse_qs(git_source.query)['rev'] == [expected_pin]
+    return expected_pin, git_source.fragment
+
+
 def test_runtime_layout_and_exact_private_dependencies():
     package = distribution('user-service')
     assert find_spec('user_service.app').origin.endswith('/user_service/app.py')
@@ -46,7 +64,12 @@ def test_runtime_layout_and_exact_private_dependencies():
         records = json.loads(Path(fixture_manifest).read_text())['dependencies']
     else:
         lock = Path(__file__).resolve().parents[1] / 'uv.lock'
-        locked_packages = tomllib.loads(lock.read_text())['package']
+        locked = tomllib.loads(lock.read_text())
+        locked_packages = locked['package']
+        overrides = {
+            item['name']: item['git']
+            for item in locked.get('manifest', {}).get('overrides', [])
+        }
     for requirement in package.requires:
         match = re.match(
             r'([\w-]+) @ git\+https://github.com/hyperme-sh/[^@]+@((?:v\d+\.\d+\.\d+|[0-9a-f]{40}))(?:#.*)?$',
@@ -59,13 +82,24 @@ def test_runtime_layout_and_exact_private_dependencies():
                 assert_private_provenance(name, record['artifact_revision'])
                 pins[name] = record['artifact_revision']
             else:
-                locked, = [p for p in locked_packages if p['name'] == name]
-                git_source = urlsplit(locked['source']['git'])
-                assert parse_qs(git_source.query)['rev'] == [pin]
-                assert re.fullmatch('[0-9a-f]{40}', git_source.fragment)
-                assert_private_provenance(name, pin, locked_commit=git_source.fragment)
-                pins[name] = git_source.fragment
+                dependency, = [p for p in locked_packages if p['name'] == name]
+                revision, commit = locked_git_revision(
+                    dependency['source']['git'], pin, overrides.get(name),
+                )
+                assert_private_provenance(name, revision, locked_commit=commit)
+                pins[name] = commit
     assert {'auth-service', 'controlplane-core', 'controlplane-db', 'controlplane-identity', 'controlplane-tenancy'} <= pins.keys()
+
+
+def test_git_override_requires_matching_repository_and_exact_commit():
+    repo = 'https://github.com/hyperme-sh/controlplane-tenancy.git'
+    commit = 'a' * 40
+    source = f'{repo}?rev={commit}#{commit}'
+    assert locked_git_revision(source, 'v0.14.0', f'{repo}?rev={commit}') == (commit, commit)
+    for override in (None, f'{repo}?rev=v0.14.0', f'{repo}?rev={"b" * 40}',
+                     f'{repo.replace("tenancy", "identity")}?rev={commit}'):
+        with pytest.raises(AssertionError):
+            locked_git_revision(source, 'v0.14.0', override)
 
 
 def test_flags_are_opt_in_by_default(monkeypatch):
