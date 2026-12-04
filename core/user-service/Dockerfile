@@ -24,6 +24,7 @@ FROM python:3.13-alpine AS runtime
 WORKDIR /app
 COPY --from=build /build/.venv /app/.venv
 COPY --from=build /opt/notices /usr/share/doc/user-service/third-party
+COPY core/user-service/scripts/prepare_closure_database_role.py /opt/user-service/deploy/
 COPY core/user-service/LICENSE core/user-service/NOTICE /usr/share/doc/user-service/
 ENV PATH=/app/.venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 ARG GIT_SHA=
