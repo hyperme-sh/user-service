@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from controlplane_events.routing_consumer import dispatch_controlplane_envelope
-
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -14,49 +12,46 @@ from api.usecases.subscription_plan_service import SubscriptionPlanService
 from api.usecases.tenant_service import TenantService
 from controlplane_events.envelope import ControlPlaneEventEnvelope
 from controlplane_events.payloads.payment_events import PaymentSucceededPayload
+from controlplane_events.routing_consumer import dispatch_controlplane_envelope
+from sqlalchemy.ext.asyncio import AsyncConnection
 
-from user_service.infrastructure.payment_succeeded_consumer import (
-    build_payment_succeeded_consumer,
-)
+from user_service.database import create_runtime_engine
+from user_service.infrastructure import payment_succeeded_consumer as target
+
+
+@pytest.fixture
+async def consumer():
+    engine = create_runtime_engine("postgresql://localhost/controlplane")
+    inbox = target.build_payment_succeeded_consumer(engine)
+    assert inbox.engine.pool is engine.pool
+    connection = MagicMock(spec=AsyncConnection)
+    token = inbox.engine.connection.set(connection)
+    try:
+        yield inbox, connection
+    finally:
+        inbox.engine.connection.reset(token)
+        await engine.dispose()
+
+
+@pytest.fixture
+def bound_session(monkeypatch):
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    factory = MagicMock(return_value=session)
+    monkeypatch.setattr(target, "AsyncSession", factory)
+    return session, factory
 
 
 @pytest.mark.asyncio
-async def test_payment_succeeded_runs_subscription_and_tenant_update(monkeypatch):
+async def test_payment_succeeded_runs_subscription_and_tenant_update(
+    monkeypatch, consumer, bound_session,
+):
     tid = uuid.uuid4()
     plan_id = uuid.uuid4()
     uid = uuid.uuid4()
 
-    class _Sess:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return None
-
-        async def execute(self, *a, **k):
-            return None
-
-        async def run_sync(self, callback):
-            from types import SimpleNamespace
-
-            return SimpleNamespace(
-                scope="invoice", payment_type="stripe_invoice", status="succeeded", user_id=uid
-            )
-
-        async def commit(self):
-            return None
-
-        async def rollback(self):
-            return None
-
-    class _Maker:
-        def __call__(self):
-            return _Sess()
-
-    monkeypatch.setattr(
-        "user_service.infrastructure.payment_succeeded_consumer.get_session_maker",
-        lambda: _Maker(),
-    )
+    inbox, connection = consumer
+    session, factory = bound_session
 
     sub_svc = MagicMock()
     sub_svc.ensure_paid_plan_for_tenant = AsyncMock(return_value=plan_id)
@@ -79,7 +74,6 @@ async def test_payment_succeeded_runs_subscription_and_tenant_update(monkeypatch
         AsyncMock(return_value=SimpleNamespace(eligible=True, user_id=str(uid))),
     )
 
-    consumer = build_payment_succeeded_consumer("postgresql://localhost/controlplane")
     env = ControlPlaneEventEnvelope(
         event_type="payment.succeeded.v3",
         service="payment-service",
@@ -90,15 +84,24 @@ async def test_payment_succeeded_runs_subscription_and_tenant_update(monkeypatch
             user_id=uid,
         ).to_envelope_payload(),
     )
-    await dispatch_controlplane_envelope(env.model_dump_json().encode('utf-8'), consumer.routes)
+    await dispatch_controlplane_envelope(env.model_dump_json().encode(), inbox.routes)
 
     sub_svc.ensure_paid_plan_for_tenant.assert_awaited_once()
     tenant_svc.update_tenant.assert_awaited_once()
+    factory.assert_called_once_with(
+        bind=connection,
+        expire_on_commit=False,
+        autoflush=False,
+        join_transaction_mode="rollback_only",
+    )
+    session.flush.assert_awaited_once()
+    session.commit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("currency", ["usdc", "USDC"])
-async def test_usdc_lease_payment_does_not_grant_a_subscription(monkeypatch, currency):
+async def test_usdc_lease_payment_does_not_grant_a_subscription(monkeypatch, consumer, currency):
+    inbox, _ = consumer
     tid = uuid.uuid4()
     sub_svc = MagicMock()
     sub_svc.ensure_paid_plan_for_tenant = AsyncMock()
@@ -116,7 +119,6 @@ async def test_usdc_lease_payment_does_not_grant_a_subscription(monkeypatch, cur
         "user_service.infrastructure.payment_succeeded_consumer.container",
         MagicMock(resolve=_resolve),
     )
-    consumer = build_payment_succeeded_consumer("postgresql://localhost/controlplane")
     env = ControlPlaneEventEnvelope(
         event_type="payment.succeeded.v3",
         service="payment-service",
@@ -127,7 +129,7 @@ async def test_usdc_lease_payment_does_not_grant_a_subscription(monkeypatch, cur
             currency=currency,
         ).to_envelope_payload(),
     )
-    await dispatch_controlplane_envelope(env.model_dump_json().encode('utf-8'), consumer.routes)
+    await dispatch_controlplane_envelope(env.model_dump_json().encode(), inbox.routes)
     sub_svc.ensure_paid_plan_for_tenant.assert_not_awaited()
     tenant_svc.update_tenant.assert_not_awaited()
 
@@ -136,8 +138,8 @@ async def test_usdc_lease_payment_does_not_grant_a_subscription(monkeypatch, cur
 @pytest.mark.parametrize(
     "kind", ["deposit", "checkout", "invoice", "unpaid_invoice", "foreign", "missing"]
 )
-async def test_usd_events_require_an_owned_paid_invoice(monkeypatch, kind):
-    from user_service.infrastructure import payment_succeeded_consumer as target
+async def test_usd_events_require_an_owned_paid_invoice(monkeypatch, consumer, bound_session, kind):
+    inbox, _ = consumer
 
     billing_id = uuid.uuid4()
     tenant_id = uuid.uuid4()
@@ -149,23 +151,6 @@ async def test_usd_events_require_an_owned_paid_invoice(monkeypatch, kind):
         seen["billing"] = billing
         return SimpleNamespace(eligible=entitled, user_id=None)
 
-    class _Sess:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return None
-
-        async def execute(self, *args, **kwargs):
-            return None
-
-        async def commit(self):
-            return None
-
-        async def rollback(self):
-            return None
-
-    monkeypatch.setattr(target, "get_session_maker", lambda: (lambda: _Sess()))
     monkeypatch.setattr(target, "invoice_entitlement", entitlement)
     sub_svc = MagicMock(
         ensure_paid_plan_for_tenant=AsyncMock(return_value=uuid.uuid4())
@@ -180,7 +165,6 @@ async def test_usd_events_require_an_owned_paid_invoice(monkeypatch, kind):
             else tenant_svc
         ),
     )
-    consumer = build_payment_succeeded_consumer("postgresql://localhost/controlplane")
     env = ControlPlaneEventEnvelope(
         event_type="payment.succeeded.v3",
         service="payment-service",
@@ -194,7 +178,7 @@ async def test_usd_events_require_an_owned_paid_invoice(monkeypatch, kind):
             processor_reference="opaque-reference",
         ).to_envelope_payload(),
     )
-    await dispatch_controlplane_envelope(env.model_dump_json().encode(), consumer.routes)
+    await dispatch_controlplane_envelope(env.model_dump_json().encode(), inbox.routes)
     assert seen == {"tenant": tenant_id, "billing": billing_id}
     if kind == "invoice":
         sub_svc.ensure_paid_plan_for_tenant.assert_awaited_once_with(

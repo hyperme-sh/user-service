@@ -18,11 +18,12 @@ jobs:
     timeout-minutes: 35
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17-trixie
         env:
           POSTGRES_PASSWORD: service-test-only
         ports:
           - 5432/tcp
+          - 6432/tcp
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 10
@@ -44,12 +45,18 @@ jobs:
           version: '0.11.26'
           python-version: '3.13'
           enable-cache: false
+      - name: Start the disposable two-backend transaction pool
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i -u root "$POSTGRES_CONTAINER" bash -s < scripts/start-ci-pgbouncer.sh
       - name: Validate installed service and standalone container
         env:
           TEST_DATABASE_URL: postgresql+psycopg://postgres:service-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
+          INBOX_TEST_DATABASE_URL: postgresql+psycopg://user_inbox:inbox-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
+          INBOX_TEST_POOLER_URL: postgresql://user_inbox:inbox-test-only@127.0.0.1:${{ job.services.postgres.ports['6432'] }}/postgres
         shell: bash
         run: |
-          bash scripts/anonymous-command.sh env UV_PROJECT_ENVIRONMENT="$QUALIFICATION_VENV" UV_PYTHON_INSTALL_DIR="$QUALIFICATION_VENV-python" TEST_DATABASE_URL="$TEST_DATABASE_URL" TEST_EVIDENCE_DIR="$TEST_EVIDENCE_DIR" SERVICE_ARTIFACT_DIR="$SERVICE_ARTIFACT_DIR" bash scripts/check-package.sh
+          bash scripts/anonymous-command.sh env UV_PROJECT_ENVIRONMENT="$QUALIFICATION_VENV" UV_PYTHON_INSTALL_DIR="$QUALIFICATION_VENV-python" TEST_DATABASE_URL="$TEST_DATABASE_URL" INBOX_TEST_DATABASE_URL="$INBOX_TEST_DATABASE_URL" INBOX_TEST_POOLER_URL="$INBOX_TEST_POOLER_URL" TEST_EVIDENCE_DIR="$TEST_EVIDENCE_DIR" SERVICE_ARTIFACT_DIR="$SERVICE_ARTIFACT_DIR" bash scripts/check-package.sh
           bash scripts/anonymous-command.sh env TEST_DATABASE_URL="$TEST_DATABASE_URL" RELEASE_ARTIFACT_DIR="$RELEASE_ARTIFACT_DIR" bash core/user-service/contracts/scripts/check-package.sh
       - name: Qualify public container without dependency credentials
         env:
