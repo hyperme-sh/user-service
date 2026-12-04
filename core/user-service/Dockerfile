@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1
-FROM python:3.13-alpine AS build
+FROM python:3.15-alpine AS build
+# Build locked native dependencies when a wheel for this Python minor is unavailable.
+RUN apk add --no-cache gcc make musl-dev
 WORKDIR /build
 COPY --from=ghcr.io/astral-sh/uv:0.11.26 /uv /usr/local/bin/uv
 RUN apk add --no-cache git ca-certificates
@@ -20,7 +22,7 @@ COPY .github/workflows/third-party-notices/ /opt/legal-supplements/
 COPY scripts/prepare_notices.py /opt/prepare_notices.py
 RUN /build/.venv/bin/python -I /opt/prepare_notices.py /opt/notices /opt/legal-supplements
 
-FROM python:3.13-alpine AS runtime
+FROM python:3.15-alpine AS runtime
 WORKDIR /app
 COPY --from=build /build/.venv /app/.venv
 COPY --from=build /opt/notices /usr/share/doc/user-service/third-party
