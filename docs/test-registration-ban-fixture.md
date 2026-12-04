@@ -33,13 +33,13 @@ installing the fixture. The immutable build revision and digest identify the
 artifact used by the owner job. Keep fixture credentials disabled if reverting
 to a runtime that predates this contract.
 
-Plane owns its organization projection and host-organization binding. The
-existing binding has a unique organization constraint, so a second subject
-cannot borrow the positive fixture's binding. Project the dedicated fixture
-organization under the same exact tenant and resolve the subject through Plane's
-existing authenticated host-organization resolver. That resolver checks the
-current User organization over the existing owner route. Adopt this binding
-before the first scheduled attempt.
+Plane owns the host-organization binding. Its
+[owner schema](https://github.com/hyperme-sh/plane/blob/3b1fc67b44042c1214ff8de9f1af499370081540/products/hypermesh/src/hypermesh_service/migrations/0001.sql#L1-L15)
+stores the organization ID under a uniqueness constraint and validates foreign
+identity references over HTTP. After User provisions the organization, resolve
+the tenant and subject through Plane's existing authenticated host-organization
+resolver. Require a repeat resolution to return the exact User organization ID.
+This adopts the dedicated binding before the first scheduled attempt.
 
 The scheduled consumer uses Auth's existing native device login and
 tenant-bound, non-refreshable host setup session with the fixture credential.
