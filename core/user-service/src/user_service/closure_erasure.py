@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from functools import partial
 
 from sqlalchemy.exc import DBAPIError
 
@@ -15,11 +16,93 @@ class PersonalErasure:
     def __init__(self, jobs, identity, owners):
         self.jobs, self.identity, self.owners = jobs, identity, owners
 
-    async def erase(self, work):
+    async def _prepare_split_inventory(self, work):
+        ready = True
+        for tenant in (None, *self.jobs.completed_tenants(work)):
+            if not await self.jobs.reconcile_split_financial_scope(work, tenant):
+                ready = False
+        return ready
+
+    async def _erase_native_associations(self, work, tenants):
+        failed = False
+        for tenant in (None, *tenants):
+            for _ in range(20):
+                await self.jobs.heartbeat(work)
+                try:
+                    receipt = await self.jobs.erase_host_associations(work, tenant)
+                except (ValueError, DBAPIError):
+                    failed = True
+                    break
+                if receipt["complete"]:
+                    break
+            else:
+                failed = True
+        for tenant in (None, *tenants):
+            for _ in range(20):
+                await self.jobs.heartbeat(work)
+                try:
+                    receipt = await self.jobs.erase_device_reviewers(work, tenant)
+                except (ValueError, DBAPIError):
+                    failed = True
+                    break
+                if receipt["complete"]:
+                    break
+            else:
+                failed = True
+        for tenant in (None, *tenants):
+            for _ in range(20):
+                await self.jobs.heartbeat(work)
+                try:
+                    receipt = await self.jobs.erase_payment_access(work, tenant)
+                except (ValueError, DBAPIError):
+                    failed = True
+                    break
+                if receipt["complete"]:
+                    break
+            else:
+                failed = True
+        for tenant in (None, *tenants):
+            for _ in range(20):
+                await self.jobs.heartbeat(work)
+                try:
+                    receipt = await self.jobs.erase_company_creators(work, tenant)
+                except (ValueError, DBAPIError):
+                    failed = True
+                    break
+                if receipt["complete"]:
+                    break
+            else:
+                failed = True
+        for tenant in (None, *tenants):
+            for _ in range(20):
+                await self.jobs.heartbeat(work)
+                try:
+                    receipt = await self.jobs.erase_runtime_credentials(work, tenant)
+                except (ValueError, DBAPIError):
+                    failed = True
+                    break
+                if receipt["complete"]:
+                    break
+                if receipt["processed"] == 0:
+                    # Active or unexpired work must finish normally. Do not
+                    # spin or mark this owner's remaining credentials erased.
+                    failed = True
+                    break
+            else:
+                failed = True
+        return not failed
+
+    async def erase(self, work, *, split_test=False):
         # Check before even constructing an external deletion request. Holds on
         # financial records do not extend unrelated personal-data retention.
         work = await self.jobs.start_erasure(work)
-        if not await FinancialInventory(self.jobs).prepare(work):
+        if split_test:
+            ready = await self._prepare_split_inventory(work)
+            purge_profile = partial(self.jobs.purge_profile, split_test=True)
+        else:
+            ready = await FinancialInventory(self.jobs).prepare(work)
+            purge_profile = self.jobs.purge_profile
+        if not ready:
             await self.jobs.release(work, error="owner_unavailable")
             return None
         failed = False
@@ -32,7 +115,7 @@ class PersonalErasure:
             except OwnerUnavailable:
                 failed = True
         try:
-            await self.jobs.purge_profile(work)
+            await purge_profile(work)
         except (ValueError, DBAPIError):
             failed = True
         tenants = self.jobs.completed_tenants(work)
@@ -43,7 +126,7 @@ class PersonalErasure:
                 failed = True
                 continue
             try:
-                await self.jobs.purge_profile(work, tenant)
+                await purge_profile(work, tenant)
             except (ValueError, DBAPIError):
                 failed = True
             if "key_erasure" not in scope["effects"]:
@@ -114,74 +197,14 @@ class PersonalErasure:
                 except OwnerUnavailable:
                     failed = True
                     break
-        for tenant in (None, *tenants):
-            for _ in range(20):
-                await self.jobs.heartbeat(work)
-                try:
-                    receipt = await self.jobs.erase_host_associations(work, tenant)
-                except (ValueError, DBAPIError):
-                    failed = True
-                    break
-                if receipt["complete"]:
-                    break
-            else:
-                failed = True
-        for tenant in (None, *tenants):
-            for _ in range(20):
-                await self.jobs.heartbeat(work)
-                try:
-                    receipt = await self.jobs.erase_device_reviewers(work, tenant)
-                except (ValueError, DBAPIError):
-                    failed = True
-                    break
-                if receipt["complete"]:
-                    break
-            else:
-                failed = True
-        for tenant in (None, *tenants):
-            for _ in range(20):
-                await self.jobs.heartbeat(work)
-                try:
-                    receipt = await self.jobs.erase_payment_access(work, tenant)
-                except (ValueError, DBAPIError):
-                    failed = True
-                    break
-                if receipt["complete"]:
-                    break
-            else:
-                failed = True
-        for tenant in (None, *tenants):
-            for _ in range(20):
-                await self.jobs.heartbeat(work)
-                try:
-                    receipt = await self.jobs.erase_company_creators(work, tenant)
-                except (ValueError, DBAPIError):
-                    failed = True
-                    break
-                if receipt["complete"]:
-                    break
-            else:
-                failed = True
-        for tenant in (None, *tenants):
-            for _ in range(20):
-                await self.jobs.heartbeat(work)
-                try:
-                    receipt = await self.jobs.erase_runtime_credentials(work, tenant)
-                except (ValueError, DBAPIError):
-                    failed = True
-                    break
-                if receipt["complete"]:
-                    break
-                if receipt["processed"] == 0:
-                    # Active or unexpired work must finish normally. Do not
-                    # spin or mark this owner's remaining credentials erased.
-                    failed = True
-                    break
-            else:
-                failed = True
+        if not split_test and not await self._erase_native_associations(work, tenants):
+            failed = True
         try:
             work = await self.jobs.profiles_erased(work)
         except ValueError:
+            if split_test:
+                await self.jobs.release(work, error="owner_unavailable")
+                return None
             failed = True
         if work.effects.get("identity_erasure", {}).get("complete") is not True:
             try:

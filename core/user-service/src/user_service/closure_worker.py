@@ -26,13 +26,56 @@ from user_service.closure_erasure import PersonalErasure
 from user_service.closure_idp import KeycloakClosureClient
 from user_service.closure_jobs import ClosureClaimLost, ClosureJobs
 from user_service.closure_processor import ClosureProcessor
+from user_service.split_closure_finances import worker_ready
 
 HEARTBEAT_SECONDS = 15
+SPLIT_TEST_DATABASE = "controlplane_test_v1"
 
 
 class WorkerUnavailable(RuntimeError):
     def __init__(self):
         super().__init__("Account closure worker unavailable")
+
+
+def closure_engine():
+    url = make_url(database_url())
+    options = {}
+    if url.database == SPLIT_TEST_DATABASE:
+        if not shared_test_issuer() or url.query:
+            raise WorkerUnavailable()
+        options["connect_args"] = {"server_settings": {"search_path": "user_owner, pg_temp"}}
+    return create_async_engine(url, pool_pre_ping=True, echo=False, **options)
+
+
+async def check_authority_database(engine):
+    if engine.url.database != SPLIT_TEST_DATABASE:
+        await check_database(engine)
+        return
+
+    if not shared_test_issuer():
+        raise WorkerUnavailable()
+    async with engine.begin() as connection:
+        await connection.execute(text("SET LOCAL statement_timeout='5000ms'"))
+        await connection.execute(text("SELECT test_authority.require_test_database()"))
+        authorized = await connection.scalar(text("""
+            SELECT current_database() = 'controlplane_test_v1'
+                AND current_schema() = 'user_owner'
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_roles AS role
+                    WHERE (pg_has_role(session_user, role.oid, 'SET') OR role.rolname = current_user)
+                      AND (role.rolsuper OR role.rolbypassrls OR role.rolcreaterole
+                           OR role.rolcreatedb OR role.rolreplication
+                           OR has_schema_privilege(role.oid, 'user_owner', 'CREATE'))
+                )
+                AND has_table_privilege(current_user, 'user_owner.account_lifecycles', 'SELECT')
+                AND has_table_privilege(current_user, 'user_owner.account_lifecycles', 'INSERT')
+                AND has_table_privilege(current_user, 'user_owner.account_lifecycles', 'UPDATE')
+                AND has_table_privilege(current_user, 'user_owner.account_lifecycle_scopes', 'SELECT')
+                AND has_table_privilege(current_user, 'user_owner.identity_retirements', 'SELECT')
+                AND has_table_privilege(current_user, 'user_owner.identity_retirements', 'INSERT')
+        """))
+        if authorized is not True:
+            raise WorkerUnavailable()
 
 
 async def check_database(engine):
@@ -130,16 +173,32 @@ async def check_database(engine):
         )
 
 
+async def check_split_worker_database(engine):
+    await check_authority_database(engine)
+    async with engine.begin() as connection:
+        await connection.execute(text("SET LOCAL statement_timeout='5000ms'"))
+        if not await worker_ready(connection):
+            raise WorkerUnavailable()
+
+
 class ClosureWorker:
-    def __init__(self, jobs, identity, owners):
+    def __init__(self, jobs, identity, owners, *, split_test=False):
         self.jobs = jobs
         self.processor = ClosureProcessor(jobs, identity, owners)
         self.personal = PersonalErasure(jobs, identity, owners)
+        self.split_test = split_test
 
     async def _dispatch(self, work):
         if work.state == "closing":
             await self.processor.close(work)
         elif work.state in {"closed", "deleting"}:
+            if self.split_test:
+                if work.effects.get("personal_owners_erased") is True:
+                    if not await self.jobs.finish_split_source_free(work):
+                        await self.jobs.release(work, error="deadline_pending")
+                else:
+                    await self.personal.erase(work, split_test=True)
+                return
             test_data = await self.jobs.test_data_enabled()
             if test_data:
                 # Capture and erase original financial roots before profile
@@ -249,18 +308,22 @@ async def execute(*, max_jobs):
     service_secret("ACCOUNT_CLOSURE_OPERATIONS_TOKEN")
     for name in ("ACCOUNT_CLOSURE_KEYS_URL", "ACCOUNT_CLOSURE_HYPERMESH_URL"):
         service_url(name)
-    engine = create_async_engine(database_url(), pool_pre_ping=True, echo=False)
+    engine = closure_engine()
     try:
-        await check_database(engine)
+        split_test = engine.url.database == SPLIT_TEST_DATABASE
+        if split_test:
+            await check_split_worker_database(engine)
+        else:
+            await check_database(engine)
         async with httpx.AsyncClient(
             trust_env=False, follow_redirects=False, timeout=5
         ) as client:
             identity = KeycloakClosureClient(client)
             jobs = ClosureJobs(
                 async_sessionmaker(engine, expire_on_commit=False, autoflush=False),
-                disposable_test_only=shared_test_issuer(),
+                disposable_test_only=split_test or shared_test_issuer(),
             )
-            return await ClosureWorker(jobs, identity, ClosureOwners(client)).run(
+            return await ClosureWorker(jobs, identity, ClosureOwners(client), split_test=split_test).run(
                 max_jobs=max_jobs
             )
     finally:

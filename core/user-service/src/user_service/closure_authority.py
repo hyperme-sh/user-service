@@ -10,11 +10,11 @@ from controlplane_api.exceptions import ForbiddenException, UnauthorizedExceptio
 from controlplane_identity.account_lifecycle import enforcement_enabled
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from user_service.closure_actions import router as actions_router
 from user_service.closure_idp import KeycloakClosureClient
-from user_service.closure_worker import WorkerUnavailable, check_database, database_url
+from user_service.closure_worker import WorkerUnavailable, check_authority_database, closure_engine
 from user_service.lifecycle_read import require_reader
 from user_service.lifecycle_read import router as read_router
 from user_service.middleware import UserServiceDbMiddleware
@@ -28,8 +28,8 @@ def create_app():
             raise WorkerUnavailable()
         engine = None
         try:
-            engine = create_async_engine(database_url(), pool_pre_ping=True, echo=False)
-            await check_database(engine)
+            engine = closure_engine()
+            await check_authority_database(engine)
             async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=3) as client:
                 app.state.closure_directory = KeycloakClosureClient(client)
                 maker = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
@@ -60,7 +60,7 @@ def create_app():
     @app.get("/internal/ready", dependencies=[Depends(require_reader)])
     async def ready():
         try:
-            await check_database(app.state.session_maker.kw["bind"])
+            await check_authority_database(app.state.session_maker.kw["bind"])
         except Exception:  # noqa: BLE001 - health responses never expose database errors
             raise HTTPException(503, "Private account closure authority unavailable") from None
         return {"ready": True}

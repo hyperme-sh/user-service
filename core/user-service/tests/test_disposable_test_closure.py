@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from controlplane_api.config import settings
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from user_service import closure_actions as actions
 from user_service._startup_contract import PRODUCTION_PORTAL_ISSUER, TEST_ISSUER
 from user_service.closure_directory import DirectoryNotFound, identity_record
@@ -98,3 +98,16 @@ async def test_refuses_existing_unverified_root_in_test(contract, monkeypatch):
     monkeypatch.setattr(settings, "keycloak_issuer", TEST_ISSUER)
     assert (await client.post("/me/account-closure", json=CONFIRMATION)).status_code == 403
     assert store.request.await_count == 1
+
+
+async def test_operator_cannot_create_a_closure_the_split_worker_cannot_process(monkeypatch):
+    monkeypatch.setattr(settings, "keycloak_issuer", TEST_ISSUER)
+    store = SimpleNamespace(directory=SimpleNamespace(lookup=AsyncMock()), request=AsyncMock())
+
+    with pytest.raises(HTTPException) as error:
+        await actions.submit(store, "marked-renter", "validated-operator", "operator")
+
+    assert error.value.status_code == 403
+    assert error.value.headers["Cache-Control"] == "no-store"
+    store.directory.lookup.assert_not_awaited()
+    store.request.assert_not_awaited()

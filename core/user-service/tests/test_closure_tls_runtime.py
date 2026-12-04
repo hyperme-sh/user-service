@@ -150,7 +150,7 @@ async def test_private_startup_failure_is_sanitized(monkeypatch):
     monkeypatch.setenv("ACCOUNT_CLOSURE_WORKER_DATABASE_URL", "postgresql+asyncpg://fixture:unused@localhost/fixture")
     def broken(*args, **kwargs):
         raise RuntimeError("owned-fixture-private-startup-secret")
-    monkeypatch.setattr(closure_authority, "create_async_engine", broken)
+    monkeypatch.setattr(closure_authority, "closure_engine", broken)
     with pytest.raises(WorkerUnavailable, match="Account closure worker unavailable"):
         async with LifespanManager(closure_authority.create_app()):
             pytest.fail("unavailable authority started")

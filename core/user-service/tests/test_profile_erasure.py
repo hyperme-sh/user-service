@@ -305,166 +305,57 @@ async def test_profile_inventory_cannot_erase_another_subject(closure_sync_url, 
         await engine.dispose()
 
 
-@pytest.mark.parametrize("restricted", [False, True])
-async def test_legacy_history_deletion_requires_full_reference_proof(
-    closure_sync_url, seed, restricted
+@pytest.mark.parametrize("has_profile", [False, True])
+async def test_restricted_profile_erasure_uses_only_user_tables(
+    closure_sync_url, seed, has_profile
 ):
-    from controlplane_db.models import ChatHistoryAI, ChatSessionAI
-    from sqlalchemy import create_engine
-
     engine = create_async_engine(
         closure_sync_url.replace("postgresql+psycopg://", "postgresql+asyncpg://")
     )
     maker = async_sessionmaker(engine, expire_on_commit=False)
-    subject = str(uuid.uuid4())
-    owner, other, personal, shared = (uuid.uuid4() for _ in range(4))
+    subject, identifier = str(uuid.uuid4()), uuid.uuid4()
     closed = datetime.now(UTC) - timedelta(days=90)
-    role = "profile_reader_" + uuid.uuid4().hex
-    async with maker.begin() as session:
-        for identifier, tenant, sub in (
-            (owner, seed.ta, subject),
-            (other, seed.tb, "other-" + subject),
-        ):
-            session.add(
-                User(
-                    id=identifier,
-                    tenant_id=tenant,
-                    keycloak_sub=sub,
-                    email=str(identifier) + "@example.invalid",
-                    first_name="Private",
-                    last_name="Person",
-                    gender="unspecified",
-                    is_active=True,
-                )
-            )
-        for identifier in (personal, shared):
-            session.add(
-                ChatHistoryAI(
-                    id=identifier,
-                    tenant_id=seed.ta,
-                    histories=[{"text": "private history"}],
-                )
-            )
-        await session.flush()
-        for actor, tenant, history in (
-            (owner, seed.ta, personal),
-            (owner, seed.ta, shared),
-            (other, seed.tb, shared),
-        ):
-            session.add(
-                ChatSessionAI(
-                    tenant_id=tenant,
-                    user_id=actor,
-                    session_id=uuid.uuid4(),
-                    history_id=history,
-                )
-            )
-        await session.flush()
-        await retire_identity(session, subject, closed)
-    sync = create_engine(closure_sync_url)
-    if restricted:
-        with sync.begin() as cx:
-            cx.execute(text(f"CREATE ROLE {role} NOBYPASSRLS"))
-            cx.execute(text(f"GRANT USAGE ON SCHEMA public TO {role}"))
-            cx.execute(text(f"GRANT SELECT ON identity_retirements TO {role}"))
-            cx.execute(
-                text(
-                    f"GRANT SELECT,UPDATE ON users,chat_histories_ai,chat_sessions_ai TO {role}"
-                )
-            )
-            cx.execute(
-                text(f"GRANT DELETE ON chat_sessions_ai,chat_histories_ai TO {role}")
-            )
+    role = "profile_worker_" + uuid.uuid4().hex
     try:
-        if restricted:
-            with pytest.raises(ValueError, match="history owner authority"):
-                async with maker.begin() as session:
-                    await session.execute(text(f"SET LOCAL ROLE {role}"))
-                    await session.execute(
-                        text("SELECT set_config('app.current_tenant_id',:t,true)"),
-                        {"t": str(seed.ta)},
-                    )
-                    await purge_retired_profile(
-                        session,
-                        seed.ta,
-                        subject,
-                        (owner,),
-                        verified_closed_at=closed,
-                        now=datetime.now(UTC),
-                    )
+        async with maker.begin() as session:
+            if has_profile:
+                session.add(User(
+                    id=identifier, tenant_id=seed.ta, keycloak_sub=subject,
+                    email=f"{subject}@example.invalid", first_name="Private",
+                    last_name="Person", gender="unspecified", is_active=True,
+                ))
+            await retire_identity(session, subject, closed)
+            await session.flush()
+            await session.execute(text(f"CREATE ROLE {role} NOBYPASSRLS"))
+            await session.execute(text(f"GRANT USAGE ON SCHEMA public TO {role}"))
+            await session.execute(text(f"GRANT SELECT ON identity_retirements TO {role}"))
+            await session.execute(text(f"GRANT SELECT, UPDATE ON users TO {role}"))
+            await session.execute(text(
+                "GRANT SELECT, DELETE ON user_preferences, user_password_resets, "
+                "user_magic_links, user_group_memberships, user_passkeys, "
+                f"user_passkey_challenges TO {role}"
+            ))
+            await session.execute(text(f"SET LOCAL ROLE {role}"))
+            assert await session.scalar(text(
+                "SELECT has_table_privilege(current_user, 'chat_sessions_ai', 'SELECT')"
+            )) is False
+            await session.execute(
+                text("SELECT set_config('app.current_tenant_id',:t,true)"),
+                {"t": str(seed.ta)},
+            )
+            result = await purge_retired_profile(
+                session, seed.ta, subject, (identifier,) if has_profile else (),
+                verified_closed_at=closed, now=datetime.now(UTC),
+            )
+            assert result["profiles"] == int(has_profile)
+            await session.execute(text("RESET ROLE"))
+            await session.execute(text(f"DROP OWNED BY {role}"))
+            await session.execute(text(f"DROP ROLE {role}"))
+        if has_profile:
             async with maker() as session:
-                assert (await session.get(User, owner)).first_name == "Private"
-                assert await session.get(ChatHistoryAI, personal) is not None
-        else:
-            async with maker.begin() as session:
-                await session.execute(
-                    text("SELECT set_config('app.current_tenant_id',:t,true)"),
-                    {"t": str(seed.ta)},
-                )
-                result = await purge_retired_profile(
-                    session,
-                    seed.ta,
-                    subject,
-                    (owner,),
-                    verified_closed_at=closed,
-                    now=datetime.now(UTC),
-                )
-                assert result["chat_sessions_ai"] == 2
-                assert result["chat_histories_ai"] == 1
-                assert result["shared_chat_histories"] == 1
-            async with maker() as session:
-                assert await session.get(ChatHistoryAI, personal) is None
-                assert await session.get(ChatHistoryAI, shared) is not None
-                remaining = (
-                    (
-                        await session.execute(
-                            select(ChatSessionAI).where(
-                                ChatSessionAI.history_id == shared
-                            )
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-                assert len(remaining) == 1 and remaining[0].user_id == other
-            # The last owner is in B while the history is physically in A.
-            # Both successful erasures must not leave an undiscoverable orphan.
-            async with maker.begin() as session:
-                await retire_identity(session, "other-" + subject, closed)
-                await session.execute(
-                    text("SELECT set_config('app.current_tenant_id',:t,true)"),
-                    {"t": str(seed.tb)},
-                )
-                result = await purge_retired_profile(
-                    session,
-                    seed.tb,
-                    "other-" + subject,
-                    (other,),
-                    verified_closed_at=closed,
-                    now=datetime.now(UTC),
-                )
-                assert result["chat_sessions_ai"] == 1
-                assert result["chat_histories_ai"] == 1
-                assert result["shared_chat_histories"] == 0
-            async with maker() as session:
-                assert await session.get(ChatHistoryAI, shared) is None
-                assert (
-                    not (
-                        await session.execute(
-                            select(ChatSessionAI).where(
-                                ChatSessionAI.history_id == shared
-                            )
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
+                user = await session.get(User, identifier)
+                assert user.keycloak_sub is None and user.deleted_at is not None
     finally:
-        if restricted:
-            with sync.begin() as cx:
-                cx.execute(text(f"DROP OWNED BY {role}"))
-                cx.execute(text(f"DROP ROLE {role}"))
-        sync.dispose()
         await engine.dispose()
 
 

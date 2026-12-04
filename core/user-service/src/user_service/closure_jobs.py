@@ -471,6 +471,33 @@ class ClosureJobs:
                 return False
             raise
 
+    async def reconcile_split_financial_scope(self, work, tenant):
+        """Inspect current native rows after applying the scoped expiry operations."""
+        from user_service.split_closure_finances import (
+            erase_expired,
+            erase_personal_links,
+            lock_scope,
+            scope_values,
+            source_free,
+        )
+
+        async with self.transaction(tenant) as session:
+            await session.execute(text("SET LOCAL search_path TO pg_catalog, user_owner, pg_temp"))
+            observed = await session.get(AccountLifecycle, work.subject)
+            if observed is None or observed.closed_at != work.closed_at:
+                raise ClosureClaimLost("Closure scope is no longer current")
+            scope = scope_values(observed, tenant)
+            # The coordinator takes the producer and identity locks before the
+            # row lock. Verify the worker claim under that same transaction.
+            await lock_scope(session, scope)
+            row = await self.owned(session, work)
+            if scope_values(row, tenant) != scope:
+                raise ClosureClaimLost("Closure scope is no longer current")
+            await erase_expired(session, scope)
+            if not await erase_personal_links(session, scope):
+                return False
+            return await source_free(session, scope)
+
     async def prime_financial_inventory(self, work, tenant, owner, *, limit=100):
         commands = {
             "billing": text(
@@ -550,6 +577,73 @@ class ClosureJobs:
                 # claim, atomically with completion in this same transaction.
                 row.effects = {**row.effects, "test_financial_erasure": test_erasure}
             return copy.deepcopy(receipt)
+
+    async def finish_split_source_free(self, work):
+        """Finalize only after current owner checks pass under one coordinator lock."""
+        from user_service.split_closure_finances import erase_personal_links, lock_scope, scope_values, source_free
+
+        async with self.transaction() as session:
+            observed = await session.get(AccountLifecycle, work.subject)
+            if observed is None or observed.closed_at != work.closed_at:
+                raise ClosureClaimLost("Closure scope is no longer current")
+            platform = scope_values(observed, None)
+            await lock_scope(session, platform)
+            row = await self.owned(session, work)
+            if (row.state != "deleting" or row.profile_deleted_at is None
+                    or row.effects.get("personal_owners_erased") is not True
+                    or row.effects.get("identity_erasure", {}).get("complete") is not True
+                    or scope_values(row, None) != platform):
+                raise ValueError("Completed split personal erasure required")
+            tenants = self.completed_tenants(view(row))
+            for tenant in (None, *tenants):
+                scope = scope_values(row, tenant)
+                if not await erase_personal_links(session, scope) or not await source_free(session, scope):
+                    return False
+
+            compact = []
+            for tenant in tenants:
+                await set_current_tenant_id_guc(session, tenant)
+                scope = await session.get(AccountLifecycleScope, (tenant, work.subject), with_for_update=True)
+                if scope is None:
+                    raise ValueError("Complete split tenant cleanup required")
+                keys = scope.effects.get("api_keys", {}).get("keys")
+                plane = scope.effects.get("hypermesh", {})
+                leases = plane.get("lease_ids")
+                if (not isinstance(keys, list) or scope.effects.get("profile_inventory_complete") is not True
+                        or scope.effects.get("profile_erasure", {}).get("complete") is not True
+                        or not isinstance(leases, list)
+                        or plane.get("tickets_revoked") is not True
+                        or plane.get("new_selling_disabled") is not True):
+                    raise ValueError("Complete split tenant cleanup required")
+                denials = [{key: entry[key] for key in ("id", "fingerprint") if entry.get(key) is not None}
+                           for entry in keys]
+                for entry in denials:
+                    uuid.UUID(entry["id"])
+                compact.append((tenant, scope, denials, [str(uuid.UUID(lease)) for lease in leases]))
+
+            for tenant, scope, denials, leases in compact:
+                await set_current_tenant_id_guc(session, tenant)
+                scope.effects = {
+                    "profile_inventory_complete": True,
+                    "api_keys": {"keys": denials},
+                    "hypermesh": {"lease_ids": leases, "tickets_revoked": True, "new_selling_disabled": True},
+                }
+                await session.flush()
+            await set_current_tenant_id_guc(session, None)
+            row.effects = {
+                "processor_version": 1,
+                DISPOSABLE_TEST_EFFECT: True,
+                "scope_discovery": True,
+                "scope_tenants": [str(value) for value in tenants],
+                "platform_profile": {"user_ids": row.effects["platform_profile"]["user_ids"]},
+                "identity": {"disabled": True},
+                "identity_erasure": {"complete": True},
+                "personal_owners_erased": True,
+            }
+            row.state = "deleted"
+            row.financial_deleted_at = await self._database_now(session)
+            row.claim_id = row.claim_until = row.last_error = None
+            return True
 
     async def test_data_enabled(self):
         from user_service.test_retention import database_test_data
@@ -731,14 +825,30 @@ class ClosureJobs:
             target.effects = effects
             return copy.deepcopy(receipt)
 
-    async def purge_profile(self, work, tenant=None):
+    async def purge_profile(self, work, tenant=None, *, split_test=False):
         from controlplane_tenancy.account_profile import purge_retired_profile
 
         async with self.transaction(tenant) as session:
-            await session.execute(
-                text("SELECT public.account_require_financial_inventory(:s,:at)"),
-                {"s": work.subject, "at": work.closed_at},
-            )
+            if split_test:
+                from user_service.split_closure_finances import scope_values, source_free
+
+                await session.execute(text("SET LOCAL search_path TO pg_catalog, user_owner, pg_temp"))
+                observed = await session.get(AccountLifecycle, work.subject)
+                if observed is None or observed.closed_at != work.closed_at:
+                    raise ClosureClaimLost("Closure scope is no longer current")
+                # Check every original scope while the native registry and
+                # identity locks are held through the profile transaction.
+                original_tenants = self.completed_tenants(view(observed))
+                if tenant is not None and tenant not in original_tenants:
+                    raise ValueError("Profile is outside the original closure scope")
+                for original_tenant in (None, *original_tenants):
+                    if not await source_free(session, scope_values(observed, original_tenant)):
+                        raise ValueError("Current native financial sources prevent profile erasure")
+            else:
+                await session.execute(
+                    text("SELECT public.account_require_financial_inventory(:s,:at)"),
+                    {"s": work.subject, "at": work.closed_at},
+                )
             await lock_identity(session, work.subject)
             row = await self.owned(session, work)
             if (

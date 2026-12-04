@@ -99,11 +99,11 @@
     {
       "distribution": "controlplane-tenancy",
       "version": "0.14.0",
-      "dependency_revision": "v0.14.0",
-      "artifact_revision": "3d9336ee17c64a67f1190c7d0d8e94b336de4e50",
+      "dependency_revision": "54de47f3ebc1d32d563428be2c179938a3cf5b65",
+      "artifact_revision": "54de47f3ebc1d32d563428be2c179938a3cf5b65",
       "wheel": "controlplane_tenancy-0.14.0-py3-none-any.whl",
-      "sha256": "adc5b3988877bb4e86bd914d93d80aa898494fb8f7f425f89c8cd8b82a658766",
-      "source_url": "https://github.com/hyperme-sh/controlplane-tenancy/tree/3d9336ee17c64a67f1190c7d0d8e94b336de4e50",
+      "sha256": "2a7c2c563ee0eb69f4b38c3dbca1b3544632a0ae09748ea637ce90ec21447968",
+      "source_url": "https://github.com/hyperme-sh/controlplane-tenancy/tree/54de47f3ebc1d32d563428be2c179938a3cf5b65",
       "declared_git_requirements": [
         "controlplane-db @ git+https://github.com/hyperme-sh/controlplane-db.git@v0.1.0"
       ],

@@ -50,6 +50,12 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
+[tool.uv]
+# Qualify Tenancy's merged split-profile helper at its current package version.
+override-dependencies = [
+    "controlplane-tenancy @ git+https://github.com/hyperme-sh/controlplane-tenancy.git@54de47f3ebc1d32d563428be2c179938a3cf5b65",
+]
+
 # Published auth-service@v0.2.5 still declares legacy SHA pins in METADATA until
 # tag migration PR merges; keep resolution on matching version tags locally.
 [[tool.uv.dependency-metadata]]
