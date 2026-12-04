@@ -7,6 +7,8 @@
 !core/user-service/uv.lock
 !core/user-service/src/
 !core/user-service/src/**
+!core/user-service/scripts/
+!core/user-service/scripts/prepare_closure_database_role.py
 **/__pycache__
 **/*.pyc
 
