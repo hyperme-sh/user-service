@@ -52,8 +52,9 @@ write is needed on a scheduled run.
 
 The scheduled registration must require HTTP 403 with
 `Host registration is blocked by an active ban`. Keep the request schema-valid
-and intrinsically unwritable using the experimental Darwin class with an
-incompatible hardware report. On the [Plane #396 registration path](https://github.com/hyperme-sh/plane/blob/3b1fc67b44042c1214ff8de9f1af499370081540/products/hypermesh/src/hypermesh_service/host_registration.py#L276-L294)
+and intrinsically unwritable by using class `darwin-arm64-lab` with the existing
+synthetic hardware report whose profile is `synthetic-bind-fixture`.
+On the [Plane #396 registration path](https://github.com/hyperme-sh/plane/blob/3b1fc67b44042c1214ff8de9f1af499370081540/products/hypermesh/src/hypermesh_service/host_registration.py#L276-L294)
 the owner read runs before hardware validation, which runs before the insert.
 If the owner check unexpectedly allows the attempt, the incompatible report
 still refuses registration. Treat that response as a failed scheduled check.

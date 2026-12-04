@@ -282,7 +282,8 @@ async def fixture_target(session, tenant, email):
 
 async def host_scope(session, tenant, subject):
     is_fixture = subject == registration_ban_fixture.SUBJECT
-    if not await _active_unbanned_actor(session, tenant, subject):
+    check_actor = _active_unbanned_actor if is_fixture else actor_active
+    if not await check_actor(session, tenant, subject):
         return None
     async with scope(session, tenant):
         grant = (
@@ -302,11 +303,25 @@ async def host_scope(session, tenant, subject):
             .mappings()
             .one_or_none()
         )
-    if is_fixture and (
-        grant is None or not await registration_ban_fixture.permits_setup(session, tenant, grant)
-    ):
+    if is_fixture and not await _registration_ban_setup(session, tenant, grant):
         return None
     return grant
+
+
+async def _registration_ban_setup(session, tenant, grant):
+    fixture = registration_ban_fixture
+    manifest = fixture.configured_manifest()
+    if (
+        not manifest or tenant != fixture.TENANT or grant is None
+        or grant["user_id"] != fixture.MEMBER or grant["organization_id"] != fixture.ORG
+    ):
+        return False
+    params = fixture.BINDINGS | {"manifest": manifest}
+    async with scope(session, network=fixture.NETWORK):
+        if await session.scalar(fixture.PERSON, params) is not True:
+            return False
+    async with scope(session, fixture.TENANT, fixture.NETWORK):
+        return await session.scalar(fixture.CURRENT, params) is True
 
 
 async def billing_member(session, tenant, subject):

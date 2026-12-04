@@ -102,22 +102,6 @@ def configured_manifest():
     return None
 
 
-async def permits_setup(session, tenant, grant):
-    """Called only for the reserved subject after the standard User host check."""
-    from user_service.scoped_authority import scope
-
-    manifest = configured_manifest()
-    if (not manifest or tenant != TENANT
-            or grant["user_id"] != MEMBER or grant["organization_id"] != ORG):
-        return False
-    params = BINDINGS | {"manifest": manifest}
-    async with scope(session, network=NETWORK):
-        if await session.scalar(PERSON, params) is not True:
-            return False
-    async with scope(session, TENANT, NETWORK):
-        return await session.scalar(CURRENT, params) is True
-
-
 def provision(engine, activation, observed):
     manifest = configured_manifest()
     if (
