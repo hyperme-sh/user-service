@@ -4,13 +4,13 @@
   "purpose": "stable-release",
   "components": {
     "user-service": {
-      "version": "0.1.2",
+      "version": "0.1.3",
       "contract": "contract.json",
-      "contract_sha256": "0212fb8445e046d2a3338450bbb31ee1c7cef9f79c27f027e83e07e4034e360a",
+      "contract_sha256": "624b74b7aa2b004ff19e0965cc35d81980ef37f7556dd186088286eee90ac504",
       "artifact": {
         "kind": "package",
-        "uri": "urn:sha256:a66113a07811b64ea27c87dd67d4b392ed1e1b9aa1fa6f445c9042c359cb8117",
-        "sha256": "a66113a07811b64ea27c87dd67d4b392ed1e1b9aa1fa6f445c9042c359cb8117"
+        "uri": "urn:sha256:3df2ee4d9a13f7132ee483142c7cca7dfefcf0a5f991fbf6a899eb576c59d527",
+        "sha256": "3df2ee4d9a13f7132ee483142c7cca7dfefcf0a5f991fbf6a899eb576c59d527"
       }
     }
   }

@@ -15,9 +15,9 @@ from api.infrastructure.persistence.db_session import configure_session_maker
 from controlplane_api.service_cors import add_optional_service_cors
 from controlplane_api.health import router as health_router
 from controlplane_api.version import router as version_router
-from controlplane_db.session import normalize_database_url
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from user_service.database import create_runtime_engine
 from user_service.infrastructure.payment_succeeded_consumer import (
     build_payment_succeeded_consumer,
 )
@@ -50,7 +50,7 @@ def create_app(
         )):
             raise RuntimeError("Private password reset credentials cannot be mounted in the public service")
         configure_logging()
-        engine = create_async_engine(normalize_database_url(settings.database_url))
+        engine = create_runtime_engine(settings.database_url)
         try:
             await check_public_database(engine)
             from user_service.scoped_database import check as check_scoped_database
@@ -58,26 +58,20 @@ def create_app(
             from user_service.scope_adapter import check_configuration
             check_configuration()
             app.state.scope_generation = os.environ.get("USER_TEST_FIXTURE_GENERATION")
-        except BaseException:
+            maker = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+            configure_session_maker(maker)
+            app.state.async_engine = engine
+            app.state.session_maker = maker
+
+            app.state.directory_event_sink = test_event_sink
+            if test_event_sink is None:
+                pay_consumer = build_payment_succeeded_consumer(engine)
+                await pay_consumer.start()
+                app.state.event_consumer = pay_consumer
+
+            yield
+        finally:
             await engine.dispose()
-            raise
-        maker = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
-        configure_session_maker(maker)
-        app.state.async_engine = engine
-        app.state.session_maker = maker
-
-        app.state.directory_event_sink = test_event_sink
-        if test_event_sink is None:
-            pay_consumer = build_payment_succeeded_consumer(settings.database_url)
-            await pay_consumer.start()
-            app.state.event_consumer = pay_consumer
-
-        yield
-
-        event_consumer = getattr(app.state, "event_consumer", None)
-        if event_consumer is not None:
-            await event_consumer.stop()
-        await engine.dispose()
 
     app = FastAPI(
         lifespan=lifespan,
