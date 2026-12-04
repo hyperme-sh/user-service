@@ -23,6 +23,15 @@ def test_exact_source_fixtures_match_pins(root):
     assert module.verify(root)
 
 
+def test_changed_dependency_override_requires_matching_lock(root):
+    project = root / 'pyproject.toml'
+    config = project.read_text()
+    original = module.tomllib.loads(config)['tool']['uv']['override-dependencies'][0]
+    project.write_text(config.replace(original, original.rsplit('@', 1)[0] + '@' + 'a' * 40))
+    with pytest.raises(ValueError, match='differs from locked dependency'):
+        module.verify(root)
+
+
 def test_tampered_artifact_fails(root):
     wheel = module.verify(root)[0]
     wheel.write_bytes(wheel.read_bytes() + b'tampered')

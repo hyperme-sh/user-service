@@ -83,6 +83,14 @@ def verify(root):
     if not locked or len(records) != len(locked) or {r['distribution'] for r in records} != set(locked):
         raise ValueError('Fixture inventory differs from locked dependencies')
 
+    overrides = {}
+    for requirement in project.get('tool', {}).get('uv', {}).get('override-dependencies', []):
+        name, _repo, revision, _subdirectory = parse_requirement(requirement)
+        if name in overrides or not re.fullmatch('[0-9a-f]{40}', revision):
+            raise ValueError('Expected a unique immutable dependency override')
+        requirement_matches_lock(requirement, locked[name])
+        overrides[name] = requirement
+
     def references(requirements):
         children = set()
         for requirement in requirements:
@@ -93,7 +101,8 @@ def verify(root):
                 if not re.fullmatch(r"extra == (['\"])[a-z0-9-]+\1", marker):
                     raise ValueError('Unsupported conditional dependency')
                 continue
-            name = requirement_matches_lock(base, locked[parse_requirement(base)[0]])
+            name = parse_requirement(base)[0]
+            requirement_matches_lock(overrides.get(name, base), locked[name])
             children.add(name)
         return children
 

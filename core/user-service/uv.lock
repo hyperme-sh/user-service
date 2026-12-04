@@ -14,6 +14,7 @@ resolution-markers = [
 ]
 
 [manifest]
+overrides = [{ name = "controlplane-tenancy", git = "https://github.com/hyperme-sh/controlplane-tenancy.git?rev=54de47f3ebc1d32d563428be2c179938a3cf5b65" }]
 
 [[manifest.dependency-metadata]]
 name = "auth-service"
@@ -1009,7 +1010,7 @@ dependencies = [
 [[package]]
 name = "controlplane-tenancy"
 version = "0.14.0"
-source = { git = "https://github.com/hyperme-sh/controlplane-tenancy.git?rev=v0.14.0#3d9336ee17c64a67f1190c7d0d8e94b336de4e50" }
+source = { git = "https://github.com/hyperme-sh/controlplane-tenancy.git?rev=54de47f3ebc1d32d563428be2c179938a3cf5b65#54de47f3ebc1d32d563428be2c179938a3cf5b65" }
 dependencies = [
     { name = "controlplane-db" },
     { name = "sqlalchemy" },
