@@ -24,6 +24,8 @@ WORKER_FUNCTIONS = (
     "payment_owner.erase_test_expired_payer_risk(text,timestamptz,bigint)",
     "payment_owner.erase_test_connect_access" + _SCOPED_SIGNATURE,
     "plane_owner.erase_test_expired_callback_claims" + _SCOPED_SIGNATURE,
+    "plane_owner.erase_test_personal_associations" + _SCOPED_SIGNATURE,
+    "user_owner.erase_test_subscription_links" + _SCOPED_SIGNATURE,
 )
 
 
@@ -120,13 +122,24 @@ async def erase_expired(session, scope):
 
 
 async def erase_connect_access(session, scope):
-    result = await session.execute(text("""
-        SELECT processed, remaining FROM payment_owner.erase_test_connect_access(
-            :subject, :closed_at, CAST(:tenant AS uuid), :epoch, :limit
-        )
+    return await _erase_associations(session, scope, "payment_owner.erase_test_connect_access")
+
+
+async def erase_personal_links(session, scope):
+    subscriptions = await _erase_associations(session, scope, "user_owner.erase_test_subscription_links")
+    if scope["tenant"] is None:
+        return subscriptions
+    plane = await _erase_associations(session, scope, "plane_owner.erase_test_personal_associations")
+    payment = await erase_connect_access(session, scope)
+    return subscriptions and plane and payment
+
+
+async def _erase_associations(session, scope, function):
+    result = await session.execute(text(f"""
+        SELECT processed, remaining FROM {function}(:subject, :closed_at, CAST(:tenant AS uuid), :epoch, :limit)
     """), scope)
     processed, remaining = result.one()
     if (type(processed) is not int or not 0 <= processed <= scope["limit"]
-            or type(remaining) is not bool or (remaining and not processed)):
-        raise ValueError("Invalid native Connect access erasure result")
+            or type(remaining) is not bool):
+        raise ValueError("Invalid native association erasure result")
     return not remaining

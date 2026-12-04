@@ -193,7 +193,11 @@ class ClosureWorker:
             await self.processor.close(work)
         elif work.state in {"closed", "deleting"}:
             if self.split_test:
-                await self.personal.erase(work, split_test=True)
+                if work.effects.get("personal_owners_erased") is True:
+                    if not await self.jobs.finish_split_source_free(work):
+                        await self.jobs.release(work, error="deadline_pending")
+                else:
+                    await self.personal.erase(work, split_test=True)
                 return
             test_data = await self.jobs.test_data_enabled()
             if test_data:

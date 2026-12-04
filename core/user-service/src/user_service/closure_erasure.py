@@ -197,9 +197,7 @@ class PersonalErasure:
                 except OwnerUnavailable:
                     failed = True
                     break
-        # Split Payment and Plane association calls are still required before
-        # the worker can certify all personal owners.
-        if split_test or not await self._erase_native_associations(work, tenants):
+        if not split_test and not await self._erase_native_associations(work, tenants):
             failed = True
         try:
             work = await self.jobs.profiles_erased(work)

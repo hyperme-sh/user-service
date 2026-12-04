@@ -59,9 +59,57 @@ class SplitClosureFinancesTests(unittest.IsolatedAsyncioTestCase):
         jobs.finish_source_free.assert_not_awaited()
         jobs.erase_payment_access.assert_not_awaited()
         jobs.erase_host_associations.assert_not_awaited()
-        jobs.effect.assert_awaited_once_with(work, "identity_erasure", {"complete": True})
+        self.assertEqual(jobs.effect.await_args_list, [
+            call(work, "identity_erasure", {"complete": True}), call(work, "personal_owners_erased", True),
+        ])
         jobs.test_data_enabled.assert_not_awaited()
-        jobs.release.assert_awaited_once_with(work, error="owner_unavailable")
+        jobs.release.assert_awaited_once_with(work, error="deadline_pending")
+
+    async def test_finalization_retains_denial_keys_and_requires_current_owner_zero(self):
+        from user_service.closure_jobs import ClosureJobs, ClosureWork
+
+        tenant, key = UUID(int=1), str(UUID(int=2))
+        now = datetime.now(UTC)
+        effects = {
+            "scope_discovery": True, "scope_tenants": [str(tenant)], "personal_owners_erased": True,
+            "identity_erasure": {"complete": True}, "platform_profile": {"user_ids": []},
+        }
+        work = ClosureWork("renter", UUID(int=3), "deleting", now, effects)
+        root = Mock(subject=work.subject, closed_at=now, profile_deleted_at=now, financial_epoch=0,
+                    state="deleting", effects=effects)
+        scope = Mock(effects={
+            "profile_inventory_complete": True, "profile_erasure": {"complete": True},
+            "api_keys": {"keys": [{"id": key, "fingerprint": "fp", "personal": "remove"}]},
+            "hypermesh": {"lease_ids": []}, "gateway_roster": ["remove"],
+        })
+        session = AsyncMock()
+        store = ClosureJobs(None)
+        store.owned = AsyncMock(return_value=root)
+        store._database_now = AsyncMock(return_value=now)
+
+        @asynccontextmanager
+        async def transaction():
+            yield session
+
+        store.transaction = transaction
+        with (patch("user_service.split_closure_finances.lock_scope"),
+              patch("user_service.split_closure_finances.erase_personal_links", return_value=True),
+              patch("user_service.split_closure_finances.source_free", side_effect=[True, False])):
+            session.get.return_value = root
+            self.assertFalse(await store.finish_split_source_free(work))
+        self.assertEqual(root.state, "deleting")
+        session.flush.assert_not_awaited()
+
+        with (patch("user_service.split_closure_finances.lock_scope"),
+              patch("user_service.split_closure_finances.erase_personal_links", return_value=True),
+              patch("user_service.split_closure_finances.source_free", return_value=True)):
+            session.get.side_effect = [root, scope]
+            self.assertTrue(await store.finish_split_source_free(work))
+        self.assertEqual(root.state, "deleted")
+        self.assertEqual(root.financial_deleted_at, now)
+        self.assertIsNone(root.claim_id)
+        self.assertEqual(scope.effects["api_keys"], {"keys": [{"id": key, "fingerprint": "fp"}]})
+        self.assertNotIn("gateway_roster", scope.effects)
 
     async def test_split_profile_preserves_aliases_if_any_original_scope_has_sources(self):
         from user_service.closure_jobs import ClosureJobs
