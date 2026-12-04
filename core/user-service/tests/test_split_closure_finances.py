@@ -6,10 +6,22 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock, Mock, call, patch
 from uuid import UUID
 
-from user_service.split_closure_finances import erase_expired, lock_scope, source_free
+from user_service.split_closure_finances import erase_connect_access, erase_expired, lock_scope, source_free
 
 
 class SplitClosureFinancesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_connect_erasure_keeps_pending_work_and_enforces_the_batch_size(self):
+        session = AsyncMock()
+        rows = session.execute.return_value = Mock()
+        rows.one.return_value = (2, True)
+        scope = {"tenant": UUID(int=1), "limit": 2}
+        self.assertFalse(await erase_connect_access(session, scope))
+        rows.one.return_value = (0, False)
+        self.assertTrue(await erase_connect_access(session, scope))
+        rows.one.return_value = (3, False)
+        with self.assertRaises(ValueError):
+            await erase_connect_access(session, scope)
+
     async def test_split_worker_reconciles_every_scope_before_removing_profiles(self):
         from user_service.closure_worker import ClosureWorker
 

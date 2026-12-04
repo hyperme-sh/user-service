@@ -73,7 +73,7 @@ class SplitClosureAuthorityRoleTests(unittest.IsolatedAsyncioTestCase):
         query, parameters = connection.scalar.await_args.args
         self.assertIn("has_any_column_privilege", str(query))
         self.assertIn("to_regprocedure", str(query))
-        self.assertEqual(len(parameters["signatures"]), 8)
+        self.assertEqual(len(parameters["signatures"]), 9)
         self.assertNotIn("public.", str(parameters))
         self.assertIn("account_require_split_financial_coverage()", str(connection.execute.await_args.args[0]))
 

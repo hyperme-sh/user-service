@@ -474,6 +474,7 @@ class ClosureJobs:
     async def reconcile_split_financial_scope(self, work, tenant):
         """Inspect current native rows after applying the scoped expiry operations."""
         from user_service.split_closure_finances import (
+            erase_connect_access,
             erase_expired,
             lock_scope,
             scope_values,
@@ -493,6 +494,8 @@ class ClosureJobs:
             if scope_values(row, tenant) != scope:
                 raise ClosureClaimLost("Closure scope is no longer current")
             await erase_expired(session, scope)
+            if tenant is not None and not await erase_connect_access(session, scope):
+                return False
             return await source_free(session, scope)
 
     async def prime_financial_inventory(self, work, tenant, owner, *, limit=100):

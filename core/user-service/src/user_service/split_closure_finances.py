@@ -22,6 +22,7 @@ _SCOPED_SIGNATURE = "(text,timestamptz,uuid,bigint,integer)"
 WORKER_FUNCTIONS = (
     *(name + _SCOPED_SIGNATURE for name, _ in _TENANT_DISCOVERY),
     "payment_owner.erase_test_expired_payer_risk(text,timestamptz,bigint)",
+    "payment_owner.erase_test_connect_access" + _SCOPED_SIGNATURE,
     "plane_owner.erase_test_expired_callback_claims" + _SCOPED_SIGNATURE,
 )
 
@@ -116,3 +117,16 @@ async def erase_expired(session, scope):
     if type(removed) is not int or not 0 <= removed <= maximum:
         raise ValueError("Invalid native split financial erasure count")
     return removed
+
+
+async def erase_connect_access(session, scope):
+    result = await session.execute(text("""
+        SELECT processed, remaining FROM payment_owner.erase_test_connect_access(
+            :subject, :closed_at, CAST(:tenant AS uuid), :epoch, :limit
+        )
+    """), scope)
+    processed, remaining = result.one()
+    if (type(processed) is not int or not 0 <= processed <= scope["limit"]
+            or type(remaining) is not bool or (remaining and not processed)):
+        raise ValueError("Invalid native Connect access erasure result")
+    return not remaining
