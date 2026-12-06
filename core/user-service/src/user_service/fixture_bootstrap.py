@@ -26,7 +26,7 @@ def identifier(generation, *parts):
     return uuid.uuid5(NAMESPACE, ":".join([generation, *map(str, parts)]))
 
 
-def validate(manifest, bindings, *, generation, issuer):
+def validate(manifest, bindings, *, generation, issuer, retained_host_state=False):
     if (
         manifest["schema_version"] != 1
         or manifest["environment"] != "test"
@@ -111,6 +111,7 @@ def validate(manifest, bindings, *, generation, issuer):
         uuid.UUID(org["id"])
         if org["tenant"] not in tenants:
             raise ValueError("Unknown organization tenant")
+    allowed_sell_states = ("paused", "selling", "n/a") if retained_host_state else ("paused",)
     host_orgs = {}
     for host in manifest["hosts"]:
         owner = accounts.get(host["owner"])
@@ -121,7 +122,7 @@ def validate(manifest, bindings, *, generation, issuer):
             or not owner["enabled"]
             or not organization
             or owner["tenant_context"] != organization["tenant"]
-            or host["sell_state"] != "paused"
+            or host["sell_state"] not in allowed_sell_states
             or host["require_fresh_enrollment"] is not True
             or host["copy_prior_certification"] is not False
             or not any(

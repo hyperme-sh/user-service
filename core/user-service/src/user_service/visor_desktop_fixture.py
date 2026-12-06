@@ -7,8 +7,9 @@ import uuid
 
 from sqlalchemy import create_engine, text
 
-from user_service.fixture_bootstrap import identifier, validate
+from user_service.fixture_bootstrap import S3RCH_TEST_TENANT, identifier, validate
 from user_service.fixture_topology import plan as plan_topology
+from user_service.fixture_topology import startup_nightly_tenant
 from user_service.second_host_fixture import AFTER as SECOND_HOST_AFTER, BEFORE as SECOND_HOST_BEFORE
 
 ISSUER = "https://auth.test.hyperme.sh/realms/controlplane"
@@ -37,13 +38,13 @@ PORTAL_MEMBER = {
 FIXTURES = {row["key"]: row for row in (RENTER, PORTAL_MEMBER)}
 
 
-def topology_steps(previous, predecessors, binding_digest, *, fixture):
-    """Resolve the original provider manifest to the exact installed manifest."""
+def topology_steps(previous, predecessors, binding_digest):
+    """Resolve the retained provider manifest to the exact installed manifest."""
     if not predecessors:
         if binding_digest != hashlib.sha256(previous).hexdigest():
             raise ValueError("Sealed TEST topology predecessors required")
         return ()
-    if fixture != PORTAL_MEMBER["key"] or len(predecessors) > 3:
+    if len(predecessors) > 3:
         raise ValueError("Unsupported TEST topology predecessor sequence")
     manifests = (*predecessors, previous)
     digests = [hashlib.sha256(raw).hexdigest() for raw in manifests]
@@ -58,13 +59,19 @@ def topology_steps(previous, predecessors, binding_digest, *, fixture):
     return tuple(steps)
 
 
-def owner_scope(manifest, steps):
+def owner_scope(manifest, *, allow_startup):
     # Bootstrap accepts the initial tenant pair and s3r.ch. The only extra
-    # tenant here has already been checked as an exact additive transition.
-    if steps and steps[-1]["addition"]["key"] == "startup-nightly":
-        return {**manifest, "tenants": [tenant for tenant in manifest["tenants"]
-                                        if tenant["key"] != "startup-nightly"]}
-    return manifest
+    # tenant here is checked against the same declaration as the owner journal.
+    startup = [tenant for tenant in manifest["tenants"] if tenant["key"] == "startup-nightly"]
+    if not startup or not allow_startup:
+        return manifest
+    tenants = {tenant["key"]: tenant for tenant in manifest["tenants"]}
+    if (len(tenants) != len(manifest["tenants"]) or tenants.get("s3rch") != S3RCH_TEST_TENANT
+            or "active" not in tenants or startup[0].get("active") is not True
+            or startup != [startup_nightly_tenant(tenants["active"])]
+            or startup[0]["id"] in {tenant["id"] for key, tenant in tenants.items() if key != "startup-nightly"}):
+        raise ValueError("Retained startup TEST tenant differs")
+    return {**manifest, "tenants": [tenant for tenant in manifest["tenants"] if tenant["key"] != "startup-nightly"]}
 
 
 def plan(previous, desired, previous_bindings, desired_bindings, *, fixture=RENTER["key"],
@@ -75,18 +82,22 @@ def plan(previous, desired, previous_bindings, desired_bindings, *, fixture=RENT
     before, after, old_subjects, new_subjects = map(
         json.loads, (previous, desired, previous_bindings, desired_bindings)
     )
-    steps = topology_steps(previous, topology_predecessors, old_subjects.get("manifest_sha256"), fixture=fixture)
-    validate(owner_scope(before, steps), old_subjects, generation=GENERATION, issuer=ISSUER)
-    _, tenants, orgs, _, _ = validate(owner_scope(after, steps), new_subjects, generation=GENERATION, issuer=ISSUER)
+    steps = topology_steps(previous, topology_predecessors, old_subjects.get("manifest_sha256"))
+    renter = fixture == RENTER["key"]
+    allow_startup = renter or bool(steps and steps[-1]["addition"]["key"] == "startup-nightly")
+    validation = dict(generation=GENERATION, issuer=ISSUER, retained_host_state=renter)
+    validate(owner_scope(before, allow_startup=allow_startup), old_subjects, **validation)
+    _, tenants, orgs, _, _ = validate(owner_scope(after, allow_startup=allow_startup), new_subjects, **validation)
     old_hash, new_hash, old_subject_hash, new_subject_hash = (
         hashlib.sha256(raw).hexdigest()
         for raw in (previous, desired, previous_bindings, desired_bindings)
     )
     binding = {"account_key": member["key"], "id": member["id"],
                "email": member["email"], "enabled": True}
-    if (after != {**before, "accounts": [*before["accounts"], member]}
-            or new_subjects != {**old_subjects, "manifest_sha256": new_hash,
-                                "subjects": [*old_subjects["subjects"], binding]}
+    expected_manifest = {**before, "accounts": [*before["accounts"], member]}
+    expected_bindings = {**old_subjects, "manifest_sha256": new_hash, "subjects": [*old_subjects["subjects"], binding]}
+    if (json.dumps(after, sort_keys=True) != json.dumps(expected_manifest, sort_keys=True)
+            or json.dumps(new_subjects, sort_keys=True) != json.dumps(expected_bindings, sort_keys=True)
             or orgs["primary"]["tenant"] != "active" or tenants["active"]["active"] is not True):
         raise ValueError("Only the exact declared member addition is supported")
     tenant = uuid.UUID(tenants["active"]["id"])

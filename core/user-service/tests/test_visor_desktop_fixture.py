@@ -60,6 +60,41 @@ def test_rejects_foreign_provider_binding_and_existing_fixture_changes():
         compile_plan(old_raw, subjects, after)
 
 
+@pytest.mark.parametrize("sell_state", ["selling", "n/a"])
+def test_desktop_plan_preserves_the_installed_host_state(sell_state):
+    previous, subjects, after = inputs()
+    before = json.loads(previous)
+    before["hosts"][0]["sell_state"] = sell_state
+    after["hosts"][0]["sell_state"] = sell_state
+    previous = json.dumps(before).encode()
+    subjects["manifest_sha256"] = fixture_topology.sha(previous)
+
+    assert compile_plan(previous, subjects, after)["old_hash"] == fixture_topology.sha(previous)
+    with pytest.raises(ValueError, match="fresh paused enrollment"):
+        owner.validate(before, subjects, generation=GENERATION, issuer=ISSUER)
+    after["hosts"][0]["sell_state"] = "paused"
+    with pytest.raises(ValueError, match="exact declared member addition"):
+        compile_plan(previous, subjects, after)
+
+
+def test_desktop_plan_rejects_a_substitute_startup_tenant():
+    previous, subjects, after = inputs()
+    before = json.loads(previous)
+    active = next(t for t in before["tenants"] if t["key"] == "active")
+    wrong_startup = fixture_topology.startup_nightly_tenant(active) | {"id": str(uuid.uuid4())}
+    for manifest in (before, after):
+        manifest["tenants"].extend([fixture_topology.ADDITION, wrong_startup])
+    previous = json.dumps(before).encode()
+    subjects["manifest_sha256"] = fixture_topology.sha(previous)
+    with pytest.raises(ValueError, match="Retained startup TEST tenant differs"):
+        compile_plan(previous, subjects, after)
+
+
+def interrupt_before_membership(connection, cursor, statement, parameters, context, executemany):
+    if statement.startswith("INSERT INTO organization_memberships"):
+        raise RuntimeError("interrupted before membership was written")
+
+
 @pytest.mark.parametrize("member", [RENTER, owner.PORTAL_MEMBER])
 def test_additive_owner_transaction_and_retry(empty_authority_owner, monkeypatch, member):
     from test_fixture_bootstrap import bootstrap
@@ -84,10 +119,6 @@ def test_additive_owner_transaction_and_retry(empty_authority_owner, monkeypatch
         return {*platform, *profiles}
 
     users_before = snapshot()
-
-    def interrupt_before_membership(connection, cursor, statement, parameters, context, executemany):
-        if statement.startswith("INSERT INTO organization_memberships"):
-            raise RuntimeError("interrupted before membership was written")
 
     event.listen(engine, "before_cursor_execute", interrupt_before_membership)
     try:
@@ -116,7 +147,8 @@ def test_portal_member_refuses_billing_and_mismatched_provider_subject():
         plan(*plan_inputs(before, subjects, after, member=member), **options)
 
 
-def test_portal_member_preserves_the_original_provider_inventory_across_topology(empty_authority_owner, monkeypatch):
+@pytest.mark.parametrize("portal_first", [False, True])
+def test_desktop_renter_preserves_portal_and_startup_topology(empty_authority_owner, monkeypatch, portal_first):
     from test_fixture_bootstrap import bootstrap
 
     engine = empty_authority_owner
@@ -126,24 +158,26 @@ def test_portal_member_preserves_the_original_provider_inventory_across_topology
     s3rch = json.dumps({**before, "tenants": [*before["tenants"], fixture_topology.ADDITION]}).encode()
     topology = json.loads(s3rch)
     active = next(tenant for tenant in topology["tenants"] if tenant["key"] == "active")
-    startup = {"key": "startup-nightly", "network": "hyperme.sh", "name": "Startup Nightly TEST",
-               "active": True, "id": str(uuid.uuid5(uuid.UUID(active["id"]), "startup-nightly-tenant"))}
-    topology["tenants"].append(startup)
+    startup = fixture_topology.startup_nightly_tenant(active)
+    if not portal_first:
+        topology["tenants"].append(startup)
     installed = json.dumps(topology).encode()
     after = {**topology, "accounts": [*topology["accounts"], member]}
     arguments = plan_inputs(installed, subjects, after, member=member)
     old_bindings = arguments[2]
     bootstrap(engine, data=original, bindings=old_bindings)
-    for prior, successor in ((original, s3rch), (s3rch, installed)):
-        fixture_topology.transition(engine, prior, successor, operation_id=str(uuid.uuid4()), source_sha="b" * 40)
+    fixture_topology.transition(engine, original, s3rch, operation_id=str(uuid.uuid4()), source_sha="b" * 40)
+    if not portal_first:
+        fixture_topology.transition(engine, s3rch, installed, operation_id=str(uuid.uuid4()), source_sha="b" * 40)
 
     monkeypatch.setattr(owner, "require_owner", lambda db: None)
     with pytest.raises(ValueError, match="Sealed TEST topology predecessors required"):
         owner.apply(engine, *arguments, fixture=member["key"])
-    with pytest.raises(ValueError, match="Applied TEST topology journal entry required"):
-        owner.apply(engine, *arguments, fixture=member["key"],
-                    topology_predecessors=(original, s3rch + b"\n"))
-    options = {"fixture": member["key"], "topology_predecessors": (original, s3rch)}
+    if not portal_first:
+        with pytest.raises(ValueError, match="Applied TEST topology journal entry required"):
+            owner.apply(engine, *arguments, fixture=member["key"],
+                        topology_predecessors=(original, s3rch + b"\n"))
+    options = {"fixture": member["key"], "topology_predecessors": (original,) if portal_first else (original, s3rch)}
     changed = copy.deepcopy(after)
     changed["accounts"][0]["grants"] = []
     with pytest.raises(ValueError):
@@ -156,5 +190,58 @@ def test_portal_member_preserves_the_original_provider_inventory_across_topology
     assert applied["subject"] == member["id"]
     assert applied["subjects_sha256"] == hashlib.sha256(arguments[3]).hexdigest()
     assert owner.apply(engine, *arguments, **options) == {**applied, "changed": False}
+    portal_roster, portal_bindings = arguments[1], arguments[3]
+    roster = json.loads(portal_roster)
+    renter_lineage = ()
+    if portal_first:
+        roster["tenants"].append(startup)
+        roster_raw = json.dumps(roster).encode()
+        fixture_topology.transition(engine, portal_roster, roster_raw,
+                                    operation_id=str(uuid.uuid4()), source_sha="b" * 40)
+        renter_lineage = (portal_roster,)
+    else:
+        roster_raw = portal_roster
+
+    renter_manifest = {**roster, "accounts": [*roster["accounts"], RENTER]}
+    renter_arguments = plan_inputs(roster_raw, json.loads(portal_bindings), renter_manifest)
+    renter_options = {"topology_predecessors": renter_lineage}
+    renter_plan = plan(*renter_arguments, **renter_options)
+    assert renter_plan["old_subject_hash"] == applied["subjects_sha256"]
+
+    expanded_grant = copy.deepcopy(renter_manifest)
+    expanded_grant["accounts"][-1]["grants"][0]["role"] = "admin"
+    with pytest.raises(ValueError, match="exact declared member addition"):
+        owner.apply(engine, *plan_inputs(roster_raw, json.loads(portal_bindings), expanded_grant), **renter_options)
+    with pytest.raises(ValueError, match="Unexpected installed TEST fixture binding"):
+        owner.apply(engine, *renter_arguments[:2], portal_bindings + b"\n", renter_arguments[3], **renter_options)
+    if portal_first:
+        with pytest.raises(ValueError, match="predecessors required"):
+            owner.apply(engine, *renter_arguments)
+        with pytest.raises(ValueError, match="predecessors differ"):
+            owner.apply(engine, *renter_arguments, topology_predecessors=(portal_roster + b"\n",))
+
     with engine.begin() as db:
-        fixture_topology.topology(db, topology)
+        protected = fixture_topology.protected(db, roster)
+    event.listen(engine, "before_cursor_execute", interrupt_before_membership)
+    try:
+        with pytest.raises(RuntimeError, match="interrupted before membership"):
+            owner.apply(engine, *renter_arguments, **renter_options)
+    finally:
+        event.remove(engine, "before_cursor_execute", interrupt_before_membership)
+    with engine.begin() as db:
+        assert fixture_topology.protected(db, roster) == protected
+        assert db.execute(text("SELECT manifest_sha256, subjects_sha256 FROM authority_fixture_generation")).one() == (
+            fixture_topology.sha(roster_raw), fixture_topology.sha(portal_bindings))
+
+    renter = owner.apply(engine, *renter_arguments, **renter_options)
+    assert renter["changed"] is True
+    assert renter["subject"] == RENTER["id"]
+    assert owner.apply(engine, *renter_arguments, **renter_options) == {**renter, "changed": False}
+    with engine.begin() as db:
+        fixture_topology.topology(db, roster)
+        fixture_topology.scope(db, renter_plan["tenant"])
+        for user, can_purchase in ((applied["user_id"], False), (renter["user_id"], True)):
+            assert db.execute(text("""
+                SELECT organization_id, role, can_purchase_leases, enabled
+                FROM organization_memberships WHERE user_id=:user
+            """), {"user": uuid.UUID(user)}).one() == (renter_plan["org"], "member", can_purchase, True)
