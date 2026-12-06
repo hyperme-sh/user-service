@@ -11,11 +11,17 @@ def equal_json(left, right):
     return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
 
 
-def compatible_openapi(old, new):
-    """Conservative minor gate: only wholly new OpenAPI operations/schemas.
+def private_request_schema(path):
+    return (len(path) == 7 and path[0] == 'paths' and path[1].startswith('/api/v1/internal/')
+            and path[2] in {'get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'}
+            and path[3:5] == ('requestBody', 'content') and path[6] == 'schema')
 
-    Existing operations, schemas, auth, servers and all other fields must remain
-    exactly equal. Unknown changes never pass by default.
+
+def compatible_openapi(old, new):
+    """Allow additive operations and optional private request properties.
+
+    Existing operations, properties, required fields, auth and servers must
+    remain equal. Response and public request schemas keep exact comparison.
     """
     if equal_json(old, new):
         return True
@@ -39,9 +45,9 @@ def compatible_openapi(old, new):
                 target = target[key]
         return target
 
-    old_references = set()
-    for document in (old, new):
-        def visit(node):
+    old_references, new_references = {}, {}
+    for document, references in ((old, old_references), (new, new_references)):
+        def visit(node, path=()):
             if isinstance(node, dict):
                 # Scope-changing and dynamic references need a semantic resolver.
                 # Never treat them as ordinary document-root JSON pointers.
@@ -53,27 +59,38 @@ def compatible_openapi(old, new):
                         resolve(document, node['$ref'])
                     except (KeyError, TypeError, ValueError, IndexError):
                         return False
-                    if document is old:
-                        old_references.add(node['$ref'])
-                return all(visit(v) for v in node.values())
-            return not isinstance(node, list) or all(visit(v) for v in node)
+                    references.setdefault(node['$ref'], set()).add(path)
+                return all(visit(value, (*path, key)) for key, value in node.items())
+            return not isinstance(node, list) or all(visit(value, (*path, index))
+                                                     for index, value in enumerate(node))
         if not visit(document):
             return False
-    for reference in old_references:
+    stripped = json.loads(json.dumps(new))
+    for reference, paths in old_references.items():
         try:
-            if not equal_json(resolve(old, reference), resolve(new, reference)):
-                return False
+            previous, candidate = resolve(old, reference), resolve(stripped, reference)
         except (KeyError, TypeError, ValueError, IndexError):
             return False
-    # Only additive whole paths and unused new named schemas are admitted.
-    # Changes to existing path objects (even new methods) require deeper review.
+        if (reference.startswith('#/components/schemas/') and reference.count('/') == 3
+                and all(map(private_request_schema, paths | new_references.get(reference, set())))
+                and isinstance(previous, dict) and previous.get('type') == 'object'
+                and previous.get('additionalProperties') is False and 'patternProperties' not in previous
+                and isinstance(candidate, dict)
+                and isinstance(previous.get('properties'), dict) and isinstance(candidate.get('properties'), dict)
+                and isinstance(candidate.get('required', []), list)):
+            introduced = candidate['properties'].keys() - previous['properties'].keys()
+            for name in introduced - set(candidate.get('required', [])):
+                del candidate['properties'][name]
+        if not equal_json(previous, candidate):
+            return False
+    # Add only disjoint paths and new named schemas. Changes to existing path
+    # objects still require exactly matching operations.
     def overlaps(left, right):
         a, b = left.strip('/').split('/'), right.strip('/').split('/')
         return len(a) == len(b) and all(x == y or '{' in x or '{' in y for x, y in zip(a, b))
     for path in set(new.get('paths', {})) - set(old.get('paths', {})):
         if any(overlaps(path, prior) for prior in old.get('paths', {})):
             return False
-    stripped = json.loads(json.dumps(new))
     for key in set(new.get('paths', {})) - set(old.get('paths', {})):
         del stripped['paths'][key]
     old_schemas = old.get('components', {}).get('schemas', {})

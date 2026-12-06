@@ -4,7 +4,10 @@ The owner stable runtime workflow binds an existing authorized version tag to it
 source revision, the candidate User wheel digest, a successful tag version check,
 and successful main-image qualification at that revision.
 Before publication it checks the OpenAPI contract exported from the qualified OCI image against the most recent published stable
-OCI version on the same major line. The baseline manifest is verified against
+OCI version on the same major line. An existing private request may add optional
+properties to a closed object schema used exclusively as a private request body.
+Existing request fields, public request schemas, and response schemas retain
+their exact comparison. The baseline manifest is verified against
 the OCI package inventory and the revision of its matching source tag. An existing stable version can only be retried
 with the same qualified image.
 
