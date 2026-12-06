@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import uuid
 
@@ -82,13 +83,25 @@ def main():
     parser.add_argument('--receipt', type=Path, required=True)
     args = parser.parse_args()
     from controlplane_events.store import normalize_sync_url
-    engine = create_engine(normalize_sync_url(args.database_url_file.read_text().strip()))
-    try:
-        with engine.begin() as db:
-            receipt = reconcile(db, apply=args.apply)
-        args.receipt.write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n')
-    finally:
-        engine.dispose()
+    from user_service.first_login_fixture import open_journal_directory
+
+    database_url = normalize_sync_url(args.database_url_file.read_text().strip())
+    with open_journal_directory(args.receipt) as (directory, name):
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        descriptor = os.open(name, flags, 0o600, dir_fd=directory)
+        try:
+            with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
+                engine = create_engine(database_url)
+                try:
+                    with engine.begin() as db:
+                        receipt = reconcile(db, apply=args.apply)
+                    json.dump(receipt, stream, sort_keys=True, indent=2)
+                    stream.write('\n')
+                finally:
+                    engine.dispose()
+        except BaseException:
+            os.unlink(name, dir_fd=directory)
+            raise
 
 
 if __name__ == '__main__':
