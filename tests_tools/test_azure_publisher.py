@@ -1,4 +1,4 @@
-"""Exercise the publisher's registry exchange and protection with local command fixtures."""
+"""Exercise the publisher's registry exchange and digest verification with local command fixtures."""
 
 import os
 from pathlib import Path
@@ -64,27 +64,18 @@ else:
         url, *options = request[2:]
         assert url in {tag_url, manifest_url}, url
         kind = "tag" if url == tag_url else "manifest"
+        assert not options, options
         with open(os.environ["REQUESTS"], "a") as log:
-            print(f"{'PATCH' if options else 'GET'} {kind}", file=log)
-        if options:
-            assert options[:5] == ["--request", "PATCH", "--header", "Content-Type: application/json",
-                                   "--data"], options
-            fields = {"deleteEnabled": False}
-            if kind == "tag":
-                fields["writeEnabled"] = False
-            assert json.loads(options[5]) == fields
-        else:
-            print(json.dumps({kind: {"digest": digest, "changeableAttributes": {
-                "readEnabled": True, "deleteEnabled": os.environ["UNPROTECTED"] == kind,
-                "writeEnabled": False,
-            }}}))
+            print(f"GET {kind}", file=log)
+        actual = "sha256:" + "b" * 64 if os.environ["DIGEST_MISMATCH"] == kind else digest
+        print(json.dumps({kind: {"digest": actual}}))
 '''
 
 
-@pytest.mark.parametrize("unprotected", ["", "tag", "manifest"])
-def test_publisher_requires_verified_registry_protection(tmp_path, unprotected):
+@pytest.mark.parametrize("mismatch", ["", "tag", "manifest"])
+def test_publisher_verifies_registry_digests(tmp_path, mismatch):
     step = WORKFLOW.read_text().split(
-        "- name: Copy the qualified image without rebuilding and protect the tag", 1
+        "- name: Copy the qualified image without rebuilding and verify the tag", 1
     )[1]
     script = dedent(step.split("run: |\n", 1)[1].split("\n      - name:", 1)[0])
     for command in ("az", "docker", "curl"):
@@ -103,17 +94,17 @@ def test_publisher_requires_verified_registry_protection(tmp_path, unprotected):
         "ACR_TENANT": "test-tenant",
         "GH_TOKEN": "test-gh-token",
         "GITHUB_ACTOR": "test-actor",
-        "UNPROTECTED": unprotected,
+        "DIGEST_MISMATCH": mismatch,
     }
 
     result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=10)
 
-    expected = ["PATCH tag", "PATCH manifest", "GET tag"]
-    if unprotected != "tag":
+    expected = ["GET tag"]
+    if mismatch != "tag":
         expected.append("GET manifest")
     assert requests.read_text().splitlines() == expected, result.stderr
-    assert result.returncode == (1 if unprotected else 0), result.stderr
-    if unprotected:
+    assert result.returncode == (1 if mismatch else 0), result.stderr
+    if mismatch:
         assert not summary.exists()
     else:
-        assert "Protected acrfybercg47.azurecr.io/user-service:v1.2.3" in summary.read_text()
+        assert "Verified acrfybercg47.azurecr.io/user-service:v1.2.3" in summary.read_text()
