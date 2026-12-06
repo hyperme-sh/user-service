@@ -4,7 +4,7 @@ from itertools import combinations, permutations
 
 import pytest
 
-from user_service.network_key_policy import network_service_key_allowed
+from user_service.network_key_policy import deployment_service_key_allowed, network_service_key_allowed
 
 
 @pytest.mark.parametrize("family", ["objects", "records"])
@@ -133,3 +133,14 @@ def test_only_canonical_test_can_issue_the_complete_roster_broker():
         assert not network_service_key_allowed(
             "s3r.ch", "service", profile + [additional], canonical_s3rch_test=True,
         )
+
+def test_deployment_roster_preserves_the_test_signup_boundary():
+    roster = [
+        "acl:statements:read", "acl:statements:write", "storage:replays:consume",
+        "acl:delegations:read", "acl:delegations:write",
+        "storage:records:read", "storage:records:write", "storage:records:delete",
+    ]
+    assert deployment_service_key_allowed("s3r.ch", "service", roster, "squad-roster")
+    assert not deployment_service_key_allowed(
+        "s3r.ch", "service", roster + ["acl:statements:test-signup"], "squad-roster",
+    )
