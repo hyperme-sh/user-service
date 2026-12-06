@@ -28,7 +28,8 @@ def test_registry_manifest_digest_must_match():
     with pytest.raises(ValueError,match='manifest bytes'):registry.inventory(request)
 
 
-def test_old_layer_inspection_rejects_traversal_and_observes_root_user(tmp_path):
+def test_old_layer_inspection_rejects_traversal_and_observes_root_user(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     import io
     import tarfile
     spec=importlib.util.spec_from_file_location('inspect_old',ROOT/'scripts/inspect-container.py')
@@ -79,7 +80,8 @@ def test_unavailable_inventory_is_scoped_to_exact_endpoints():
     assert not registry.unavailable(HTTPError(url.replace('api.github.com', 'other.invalid'), 404, 'missing', {}, None))
 
 
-def test_historical_configuration_is_recorded_without_skipping_layers(tmp_path):
+def test_historical_configuration_is_recorded_without_skipping_layers(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     import io
     import tarfile
     spec = importlib.util.spec_from_file_location('inspect_configured', ROOT / 'scripts/inspect-container.py')
