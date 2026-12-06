@@ -169,4 +169,4 @@ The API Keys service verifies the Infra workload before requesting current
 network-owner authority for `contacts` or `squad-roster`. User checks the
 exact scope set and the current owner. The operation names and scope sets are
 shared across environments. Each environment supplies its own tenant, owner,
-and workload binding.
+and workload binding. The roster operation excludes the separate TEST signup grant.

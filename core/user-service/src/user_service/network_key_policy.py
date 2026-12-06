@@ -84,7 +84,11 @@ def network_service_key_allowed(
 
 _DEPLOYMENT_SCOPES = {
     "contacts": frozenset({"acl:contacts:read", "acl:contacts:write"}),
-    "squad-roster": _S3RCH_TEST_ROSTER_BROKER,
+    "squad-roster": frozenset({
+        "acl:statements:read", "acl:statements:write", "storage:replays:consume",
+        "acl:delegations:read", "acl:delegations:write",
+        "storage:records:read", "storage:records:write", "storage:records:delete",
+    }),
 }
 
 
