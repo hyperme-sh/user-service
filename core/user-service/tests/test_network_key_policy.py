@@ -99,6 +99,21 @@ def test_signup_scope_is_exclusive_to_the_canonical_test_statement_broker():
         assert not network_service_key_allowed("s3r.ch", "service", scopes, canonical_s3rch_test=True)
 
 
+def test_owner_chain_scope_requires_the_exact_test_broker_and_owner_permission():
+    scopes = [
+        "acl:statements:read", "acl:statements:write", "acl:statements:test-signup",
+        "storage:replays:consume", "acl:statements:resolve-owner-chain",
+    ]
+    context = dict(canonical_s3rch_test=True, allow_test_owner_chain=True)
+    assert network_service_key_allowed("s3r.ch", "service", scopes, **context)
+    assert not network_service_key_allowed("s3r.ch", "service", scopes, canonical_s3rch_test=True)
+    assert not network_service_key_allowed("s3r.ch", "service", scopes, allow_test_owner_chain=True)
+    assert not network_service_key_allowed("hyperme.sh", "service", scopes, **context)
+    assert not network_service_key_allowed("s3r.ch", "renter", scopes, **context)
+    assert not network_service_key_allowed("s3r.ch", "service", scopes[1:], **context)
+    assert not network_service_key_allowed("s3r.ch", "service", scopes + ["storage:objects:read"], **context)
+
+
 def test_only_canonical_test_can_issue_the_complete_roster_broker():
     profile = [
         "acl:statements:read", "acl:statements:write",

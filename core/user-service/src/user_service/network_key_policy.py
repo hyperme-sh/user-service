@@ -32,6 +32,7 @@ _S3RCH_TEST_SCOPES = _PORTAL_TEST_SCOPES | {
 
 
 _S3RCH_TEST_SIGNUP_SCOPE = "acl:statements:test-signup"
+_S3RCH_TEST_OWNER_CHAIN_SCOPE = "acl:statements:resolve-owner-chain"
 _S3RCH_TEST_SIGNUP_BROKER = frozenset({
     _S3RCH_TEST_SIGNUP_SCOPE,
     "acl:statements:read",
@@ -49,12 +50,21 @@ _S3RCH_TEST_ROSTER_BROKER = _S3RCH_TEST_SIGNUP_BROKER | {
 
 def network_service_key_allowed(
     network: str, purpose: str | None, scopes: list[str], *, canonical_s3rch_test: bool = False,
-    canonical_portal_test: bool = False,
+    canonical_portal_test: bool = False, allow_test_owner_chain: bool = False,
 ) -> bool:
     """Authorize each requested scope after the current network-owner checks."""
     requested = frozenset(scopes)
     if purpose != "service" or not requested or len(requested) != len(scopes):
         return False
+
+    if _S3RCH_TEST_OWNER_CHAIN_SCOPE in requested:
+        return (
+            network == "s3r.ch"
+            and canonical_s3rch_test
+            and allow_test_owner_chain
+            and requested - {_S3RCH_TEST_OWNER_CHAIN_SCOPE}
+            in (_S3RCH_TEST_SIGNUP_BROKER, _S3RCH_TEST_ROSTER_BROKER)
+        )
 
     if _S3RCH_TEST_SIGNUP_SCOPE in requested:
         return (
