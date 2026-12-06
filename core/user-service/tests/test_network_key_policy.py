@@ -99,6 +99,19 @@ def test_signup_scope_is_exclusive_to_the_canonical_test_statement_broker():
         assert not network_service_key_allowed("s3r.ch", "service", scopes, canonical_s3rch_test=True)
 
 
+def test_owner_chain_scope_requires_an_existing_test_statement_profile():
+    original = ["acl:statements:read", "acl:statements:write", "storage:replays:consume"]
+    scope = "acl:statements:resolve-owner-chain"
+    options = {"canonical_s3rch_test": True, "existing_s3rch_test_statement_key": True}
+    for profile in (original, [*original, "acl:statements:test-signup"]):
+        requested = [scope, *profile]
+        assert network_service_key_allowed("s3r.ch", "service", requested, **options)
+        assert not network_service_key_allowed("s3r.ch", "service", requested, canonical_s3rch_test=True)
+        assert not network_service_key_allowed("s3r.ch", "service", requested + [scope], **options)
+        assert not network_service_key_allowed("s3r.ch", "service", requested + ["storage:media:write"], **options)
+    assert not network_service_key_allowed("s3r.ch", "service", [scope], **options)
+
+
 def test_only_canonical_test_can_issue_the_complete_roster_broker():
     profile = [
         "acl:statements:read", "acl:statements:write",

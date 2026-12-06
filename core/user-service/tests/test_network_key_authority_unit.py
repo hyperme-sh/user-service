@@ -10,6 +10,40 @@ from user_service import key_authority as owner
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("operation, subject, accepted", [
+    ("use", owner.S3RCH_TEST_NETWORK_OWNER, True),
+    ("manage", owner.S3RCH_TEST_NETWORK_OWNER, True),
+    ("mint", owner.S3RCH_TEST_NETWORK_OWNER, False),
+    ("use", "another-admin", False),
+])
+async def test_owner_chain_scope_requires_an_existing_test_service_key(monkeypatch, operation, subject, accepted):
+    tenant = UUID(owner.S3RCH_TEST_TENANT["id"])
+    generation = "test-reset-v1"
+    session = AsyncMock()
+    session.begin = lambda: session
+    session.__aenter__.return_value = session
+    session.execute.return_value = SimpleNamespace(one_or_none=lambda: (generation, "a" * 64))
+    monkeypatch.setattr(owner, "active_tenant", AsyncMock(return_value=True))
+    monkeypatch.setattr(owner, "tenant_network", AsyncMock(return_value="s3r.ch"))
+    monkeypatch.setattr(owner, "actor_active", AsyncMock(return_value=True))
+    monkeypatch.setattr(owner, "allowed", AsyncMock(return_value=True))
+    query = owner.Query(
+        request_id=uuid4(), subject=subject, tenant_id=tenant, network_id="s3r.ch",
+        scope_kind="network", generation=generation, manifest_sha256="a" * 64,
+        operation=operation, purpose="service", scopes=[
+            "acl:statements:read", "acl:statements:write", "storage:replays:consume",
+            "acl:statements:resolve-owner-chain",
+        ],
+    )
+    request = Request({
+        "type": "http", "method": "POST", "path": "/",
+        "headers": [(b"x-tenant-id", str(tenant).encode())],
+        "app": SimpleNamespace(state=SimpleNamespace(session_maker=lambda: session)),
+    })
+    assert (await owner.lookup(query, request, Response()))["allowed"] is accepted
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("scopes", [["storage:objects:read"], ["storage:records:read"],
     ["storage:media:observe"], ["storage:allocations:issue"], ["storage:media:retire"],
     ["storage:media:payload:read", "storage:media:payload:write"], ["acl:media:read", "acl:media:write"],
