@@ -18,6 +18,15 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+def startup_nightly_tenant(serving):
+    if serving["active"] is not True or serving["network"] != "hyperme.sh":
+        raise ValueError("Established TEST owner topology differs")
+    return {
+        "key": "startup-nightly", "network": "hyperme.sh", "name": "Startup Nightly TEST", "active": True,
+        "id": str(uuid.uuid5(uuid.UUID(serving["id"]), "startup-nightly-tenant")),
+    }
+
+
 def plan(previous, desired):
     before, after = json.loads(previous), json.loads(desired)
     if (before.get("schema_version") != 1 or before.get("environment") != "test"
@@ -28,13 +37,9 @@ def plan(previous, desired):
     if len(tenants) == len(before["tenants"]) == 2 and set(tenants) == {"active", "isolation"}:
         addition = ADDITION
     elif len(tenants) == len(before["tenants"]) == 3 and set(tenants) == {"active", "isolation", "s3rch"}:
-        serving = tenants["active"]
-        if tenants["s3rch"] != ADDITION or not serving["active"] or serving["network"] != "hyperme.sh":
+        if tenants["s3rch"] != ADDITION:
             raise ValueError("Established TEST owner topology differs")
-        addition = {
-            "key": "startup-nightly", "network": "hyperme.sh", "name": "Startup Nightly TEST", "active": True,
-            "id": str(uuid.uuid5(uuid.UUID(serving["id"]), "startup-nightly-tenant")),
-        }
+        addition = startup_nightly_tenant(tenants["active"])
     else:
         raise ValueError("Unsupported predecessor TEST topology")
     if (addition["id"] in {tenant["id"] for tenant in tenants.values()}
