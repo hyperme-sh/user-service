@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
-from fastapi import Request, Response
+from fastapi import HTTPException, Request, Response
 import pytest
 
 from user_service import key_authority as owner
@@ -106,3 +106,61 @@ async def test_portal_media_key_authority_checks_each_scope(monkeypatch, change)
         assert refused.value.status_code == 403
     else:
         assert (await owner.lookup(query, request, Response()))['allowed'] is (change in ('', 'mixed'))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["current", "missing", "stale", "revoked", "foreign-network"])
+async def test_startup_key_authority_requires_current_binding_and_grant(monkeypatch, case):
+    tenant, organization, user = uuid4(), uuid4(), uuid4()
+    subject = str(user)
+    digest = "a" * 64
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        def begin(self):
+            return self
+
+        async def execute(self, statement):
+            assert str(statement) == "SET TRANSACTION READ ONLY"
+
+    session = Session()
+    binding = AsyncMock(return_value=None if case == "missing" else (user, "startup-v1", digest))
+    grant = AsyncMock(return_value=case != "revoked")
+    monkeypatch.setattr(owner, "startup_scope_identity", binding)
+    monkeypatch.setattr(owner, "active_tenant", AsyncMock(return_value=True))
+    monkeypatch.setattr(owner, "tenant_network", AsyncMock(
+        return_value="foreign.example" if case == "foreign-network" else "hyperme.sh",
+    ))
+    monkeypatch.setattr(owner, "allowed", grant)
+    body = owner.Query(
+        request_id=uuid4(), subject=subject, tenant_id=tenant, organization_id=organization,
+        network_id="hyperme.sh", scope_kind="organization", generation="startup-v1",
+        manifest_sha256="b" * 64 if case == "stale" else digest, operation="mint", purpose="ir",
+    )
+    request = Request({
+        "type": "http", "method": "POST", "path": "/",
+        "headers": [(b"x-tenant-id", str(tenant).encode())],
+        "app": SimpleNamespace(state=SimpleNamespace(session_maker=lambda: session)),
+    })
+
+    if case in {"missing", "stale"}:
+        with pytest.raises(HTTPException, match="Current authority generation required") as refused:
+            await owner.lookup(body, request, Response())
+        assert refused.value.status_code == 403
+        grant.assert_not_awaited()
+    else:
+        response = await owner.lookup(body, request, Response())
+        assert response["allowed"] is (case == "current")
+        if case == "foreign-network":
+            grant.assert_not_awaited()
+        else:
+            grant.assert_awaited_once_with(
+                session, action="organization.admin", subject=subject,
+                tenant=tenant, organization=organization,
+            )
+    binding.assert_awaited_once_with(session, tenant, subject)

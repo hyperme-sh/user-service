@@ -46,15 +46,16 @@ jobs:
           [[ "$tag_sha" =~ ^[a-f0-9]{40}$ ]]
           declared=$(gh api -H 'Accept: application/vnd.github.raw+json' \
             "repos/$GITHUB_REPOSITORY/contents/releases/candidate/release.json?ref=$tag_sha")
-          contract_sha=$(jq -er --arg component "$component" --arg version "${VERSION#v}" '
-            select(.schema_version == 1 and (.components | keys) == [$component])
+          jq -e --arg component "$component" --arg version "${VERSION#v}" '
+            select(.schema_version == 1 and .line == ($version | split(".") | .[0:2] | join("."))
+              and (.components | keys) == [$component])
             | .components[$component]
-            | select(.version == $version and .contract == "contract.json")
-            | .contract_sha256 | select(test("^[a-f0-9]{64}$"))
-          ' <<< "$declared")
-          actual_contract=$(gh api -H 'Accept: application/vnd.github.raw+json' \
-            "repos/$GITHUB_REPOSITORY/contents/releases/candidate/contract.json?ref=$tag_sha" | sha256sum)
-          [[ "${actual_contract%% *}" == "$contract_sha" ]]
+            | select(.version == $version)
+            | .artifact as $artifact
+            | select($artifact.kind == "package"
+                and ($artifact.sha256 | test("^[a-f0-9]{64}$"))
+                and $artifact.uri == ("urn:sha256:" + $artifact.sha256))
+          ' <<< "$declared" >/dev/null
 
           gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/version-policy.yml/runs" \
             -f event=push -f branch="$VERSION" -f head_sha="$tag_sha" --paginate --slurp |

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import text
 
 from user_service.fixture_bootstrap import S3RCH_TEST_TENANT
+from user_service.startup_identity import startup_scope_identity
 from user_service.scoped_authority import active_tenant, actor_active, allowed, tenant_network
 from user_service.network_key_policy import deployment_service_key_allowed, network_service_key_allowed
 
@@ -77,8 +78,14 @@ async def lookup(body: Query,request: Request,response: Response):
         raise HTTPException(403,'Tenant differs from the key authority query')
     async with request.app.state.session_maker() as session,session.begin():
         await session.execute(text('SET TRANSACTION READ ONLY'))
-        seal=(await session.execute(text('SELECT generation,manifest_sha256 FROM authority_fixture_generation'))).one_or_none()
-        if seal is None or tuple(seal)!=(body.generation,body.manifest_sha256):
+        if body.generation == 'startup-v1':
+            identity = await startup_scope_identity(session, body.tenant_id, body.subject)
+            seal = identity[1:] if identity else None
+        else:
+            seal = (await session.execute(
+                text('SELECT generation,manifest_sha256 FROM authority_fixture_generation')
+            )).one_or_none()
+        if seal is None or tuple(seal) != (body.generation, body.manifest_sha256):
             raise HTTPException(403,'Current authority generation required')
         valid=(not body.subject.startswith('apikey:') and await active_tenant(session,body.tenant_id)
                and await tenant_network(session,body.tenant_id)==body.network_id)
