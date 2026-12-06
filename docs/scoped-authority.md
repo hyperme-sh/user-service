@@ -159,7 +159,7 @@ than adding live accounts or repairing their privileges.
 
 ### Workload-issued key rotation
 
-The User owner migration adds rotation metadata to the existing
+The User 0.2.1 owner migration adds rotation metadata to the existing
 `api_key_authority_bindings` table. It records a fixed deployment operation,
 the caller's idempotency ID, issue and expiry times, and the prior key ID.
 The next key's predecessor field provides the successor lookup. The migration
