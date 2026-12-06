@@ -17,6 +17,25 @@ def private_request_schema(path):
             and path[3:5] == ('requestBody', 'content') and path[6] == 'schema')
 
 
+def pointer_path(reference):
+    if not isinstance(reference, str) or not reference.startswith('#/') or '%' in reference:
+        raise ValueError('Unsupported reference')
+    parts = reference[2:].split('/')
+    if any(re.search(r'~(?:[^01]|$)', part) for part in parts):
+        raise ValueError('Invalid JSON pointer escape')
+    return tuple(part.replace('~1', '/').replace('~0', '~') for part in parts)
+
+
+def aliased(target, uses, references):
+    # A ref to an enclosing object can reuse any schema or request beneath it.
+    # Be conservative about refs into the same subtrees, too.
+    return any(
+        other != target and any(path[:len(other)] == other or other[:len(path)] == path
+                                for path in (*uses, target))
+        for other in references
+    )
+
+
 def compatible_openapi(old, new):
     """Allow additive operations and optional private request properties.
 
@@ -30,13 +49,8 @@ def compatible_openapi(old, new):
     # Adding paths/schemas can affect references in an invalid baseline. Reject
     # any external or unresolved local references before considering additions.
     def resolve(document, reference):
-        if not isinstance(reference, str) or not reference.startswith('#/') or '%' in reference:
-            raise ValueError('Unsupported reference')
         target = document
-        for part in reference[2:].split('/'):
-            if re.search(r'~(?:[^01]|$)', part):
-                raise ValueError('Invalid JSON pointer escape')
-            key = part.replace('~1', '/').replace('~0', '~')
+        for key in pointer_path(reference):
             if isinstance(target, list):
                 if not re.fullmatch(r'0|[1-9][0-9]*', key):
                     raise ValueError('Invalid array pointer')
@@ -66,13 +80,16 @@ def compatible_openapi(old, new):
         if not visit(document):
             return False
     stripped = json.loads(json.dumps(new))
+    reference_paths = {pointer_path(reference) for reference in old_references.keys() | new_references.keys()}
     for reference, paths in old_references.items():
         try:
             previous, candidate = resolve(old, reference), resolve(stripped, reference)
         except (KeyError, TypeError, ValueError, IndexError):
             return False
+        uses = paths | new_references.get(reference, set())
         if (reference.startswith('#/components/schemas/') and reference.count('/') == 3
-                and all(map(private_request_schema, paths | new_references.get(reference, set())))
+                and all(map(private_request_schema, uses))
+                and not aliased(pointer_path(reference), uses, reference_paths)
                 and isinstance(previous, dict) and previous.get('type') == 'object'
                 and previous.get('additionalProperties') is False and 'patternProperties' not in previous
                 and isinstance(candidate, dict)

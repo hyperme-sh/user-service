@@ -56,6 +56,27 @@ class OpenAPICompatibility(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "existing OpenAPI"):
             policy.compare(self.before, self.after, patch=True)
 
+    def test_indirect_response_reference_is_refused(self):
+        private_body_schema = (
+            "#/paths/~1api~1v1~1internal~1key-authority/post/requestBody/content/application~1json/schema"
+        )
+        response = {"description": "Accepted", "content": {
+            "application/json": {"schema": {"$ref": private_body_schema}},
+        }}
+        for document in (self.before, self.after):
+            document["paths"][self.path]["post"]["responses"]["200"] = deepcopy(response)
+        with self.assertRaisesRegex(ValueError, "existing OpenAPI"):
+            policy.compare(self.before, self.after, patch=True)
+
+    def test_reference_to_enclosing_request_body_is_refused(self):
+        for document in (self.before, self.after):
+            document["paths"]["/api/v1/public"] = {"post": {
+                "requestBody": {"$ref": "#/paths/~1api~1v1~1internal~1key-authority/post/requestBody"},
+                "responses": {"200": {"description": "Accepted"}},
+            }}
+        with self.assertRaisesRegex(ValueError, "existing OpenAPI"):
+            policy.compare(self.before, self.after, patch=True)
+
     def test_new_required_field_or_existing_field_change_is_refused(self):
         required = deepcopy(self.after)
         required["components"]["schemas"]["Query"]["required"].append("deployment_operation")
