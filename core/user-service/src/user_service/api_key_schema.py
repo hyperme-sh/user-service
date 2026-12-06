@@ -11,11 +11,16 @@ from sqlalchemy import create_engine, text
 
 BASELINE = '440fb48049959f5b3a8338ec0ba21e32b91e6ec23628e5bcc7191092b12b2e03'
 REVISION = '0001_api_key_authority'
+SCHEMA_RESOURCES = (
+    (REVISION, 'api_key_schema.sql'),
+    ('0002_api_key_tenant_mirror', 'api_key_tenant_mirror.sql'),
+    ('0003_api_key_deployment_rotation', 'api_key_deployment_rotation.sql'),
+)
 
 
-def install(engine):
-    resources=[(REVISION,'api_key_schema.sql'),('0002_api_key_tenant_mirror','api_key_tenant_mirror.sql')]
-    statements=[(revision,files('user_service').joinpath(name).read_text()) for revision,name in resources]
+def install(engine, *, existing_only=False):
+    statements = [(revision, files('user_service').joinpath(name).read_text())
+                  for revision, name in SCHEMA_RESOURCES]
     expected=[(revision,hashlib.sha256(ddl.encode()).hexdigest()) for revision,ddl in statements]
     with engine.begin() as db:
         row=db.execute(text('''SELECT n.nspname,n.nspowner=r.oid AS owner,
@@ -26,6 +31,10 @@ def install(engine):
             row[k] for k in ('rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolreplication')
         ):raise ValueError('Nonprivileged User schema owner required')
         db.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(current_schema(),0))'))
+        if existing_only and db.scalar(text(
+            "SELECT to_regclass(current_schema() || '.api_key_schema_version')"
+        )) is None:
+            return False
         if db.execute(text('SELECT revision,sha256 FROM owner_schema_version')).all()!=[
             ('0001_owner_schema',BASELINE)
         ]:raise ValueError('Immutable User baseline differs')
@@ -41,6 +50,7 @@ def install(engine):
             db.exec_driver_sql(ddl.replace('__OWNER_SCHEMA__',schema))
             db.execute(text('INSERT INTO api_key_schema_version VALUES(:revision,:digest)'),
                        {'revision':revision,'digest':digest})
+        return True
 
 
 if __name__=='__main__':

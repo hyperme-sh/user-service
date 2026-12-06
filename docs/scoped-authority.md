@@ -156,3 +156,17 @@ read current contexts again. Existing contexts and refusals must not trigger
 enrollment. Shared canonical TEST identities are not disposable signup fixtures;
 qualify first-time creation with isolated services and PostgreSQL fixtures rather
 than adding live accounts or repairing their privileges.
+
+### Workload-issued key rotation
+
+The User owner migration adds rotation metadata to the existing
+`api_key_authority_bindings` table. It records a fixed deployment operation,
+the caller's idempotency ID, issue and expiry times, and the prior key ID.
+The next key's predecessor field provides the successor lookup. The migration
+leaves existing bindings and earlier recorded migration hashes intact.
+
+The API Keys service verifies the Infra workload before requesting current
+network-owner authority for `contacts` or `squad-roster`. User checks the
+exact scope set and the current owner. The operation names and scope sets are
+shared across environments. Each environment supplies its own tenant, owner,
+and workload binding.

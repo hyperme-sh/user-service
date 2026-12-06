@@ -164,10 +164,40 @@ async def test_key_schema_advances_recorded_v1_without_rewriting_its_identity(au
         db.exec_driver_sql(first.replace('__OWNER_SCHEMA__',schema))
         db.exec_driver_sql('CREATE TABLE api_key_schema_version(revision text PRIMARY KEY,sha256 text NOT NULL)')
         db.execute(text("INSERT INTO api_key_schema_version VALUES('0001_api_key_authority',:digest)"),{'digest':expected})
-    install(s.sync);install(s.sync)
+    from user_service.authority_migrate import install as migrate_owner
+    migrate_owner(s.sync);migrate_owner(s.sync)
     with s.sync.begin() as db:
         versions=db.execute(text('SELECT revision,sha256 FROM api_key_schema_version ORDER BY revision')).all()
         assert versions[0]==('0001_api_key_authority',expected)
-        assert versions[1][0]=='0002_api_key_tenant_mirror'
+        assert [revision for revision, _ in versions[1:]] == [
+            '0002_api_key_tenant_mirror', '0003_api_key_deployment_rotation',
+        ]
         db.exec_driver_sql("UPDATE api_key_schema_version SET sha256=repeat('f',64) WHERE revision='0001_api_key_authority'")
     with pytest.raises(ValueError,match='identity differs'):install(s.sync)
+
+async def test_rotation_keeps_overlapping_keys_and_enforces_minimum_validity(authority):
+    install(authority.sync)
+    keys = [uuid.uuid4(), uuid.uuid4()]
+    async with authority.maker() as db, db.begin(), scope(db, authority.tenant):
+        for key in keys:
+            await db.execute(text(
+                "INSERT INTO api_keys(id,tenant_id,key_prefix,secret_hash,purpose,created_by_sub) "
+                "VALUES(:key,:tenant,:prefix,'fixture','service','fixture-owner')"
+            ), {'key': key, 'tenant': authority.tenant, 'prefix': key.hex[:16]})
+        insert = text('''
+            INSERT INTO api_key_authority_bindings
+            (key_id,tenant_id,network_id,scope_kind,owner_sub,generation,manifest_sha256,
+             deployment_operation,deployment_rotation_id,deployment_issued_at,deployment_expires_at,
+             deployment_predecessor_id)
+            VALUES(:key,:tenant,'s3r.ch','network','fixture-owner','isolated',repeat('a',64),
+                   'contacts',:key,now(),now()+make_interval(hours => :hours),:previous)
+        ''')
+        await db.execute(insert, {'key': keys[0], 'tenant': authority.tenant, 'hours': 144, 'previous': None})
+        params = {'key': keys[1], 'tenant': authority.tenant, 'hours': 143, 'previous': keys[0]}
+        with pytest.raises(IntegrityError):
+            async with db.begin_nested():
+                await db.execute(insert, params)
+        await db.execute(insert, params | {'hours': 168})
+        assert await db.scalar(text(
+            "SELECT count(*) FROM api_key_authority_bindings WHERE deployment_expires_at > now()"
+        )) == 2

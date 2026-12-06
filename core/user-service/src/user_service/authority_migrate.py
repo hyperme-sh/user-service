@@ -6,6 +6,8 @@ from importlib.resources import files
 from pathlib import Path
 from sqlalchemy import create_engine, text
 
+from user_service.api_key_schema import install as migrate_key_bindings
+
 
 def install(engine):
     ddl = files("user_service").joinpath("authority_schema.sql").read_text()
@@ -63,12 +65,13 @@ def install(engine):
         if previous:
             if previous != [("0002_authority", digest)]:
                 raise ValueError("Authority migration identity differs")
-            return
-        db.exec_driver_sql(ddl)
-        db.execute(
-            text("INSERT INTO owner_authority_version VALUES (:revision,:digest)"),
-            {"revision": "0002_authority", "digest": digest},
-        )
+        else:
+            db.exec_driver_sql(ddl)
+            db.execute(
+                text("INSERT INTO owner_authority_version VALUES (:revision,:digest)"),
+                {"revision": "0002_authority", "digest": digest},
+            )
+    migrate_key_bindings(engine, existing_only=True)
 
 
 if __name__ == "__main__":

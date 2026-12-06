@@ -80,3 +80,16 @@ def network_service_key_allowed(
         return requested <= allowed
 
     return network == "hyperme.sh" and canonical_portal_test and requested <= _PORTAL_TEST_SCOPES
+
+
+_DEPLOYMENT_SCOPES = {
+    "contacts": frozenset({"acl:contacts:read", "acl:contacts:write"}),
+    "squad-roster": _S3RCH_TEST_ROSTER_BROKER,
+}
+
+
+def deployment_service_key_allowed(network, purpose, scopes, operation):
+    """Check the fixed workload operation after the normal network-admin check."""
+    expected = _DEPLOYMENT_SCOPES.get(operation)
+    return (network == "s3r.ch" and purpose == "service" and expected is not None
+            and len(scopes) == len(expected) and frozenset(scopes) == expected)

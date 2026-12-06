@@ -14,7 +14,7 @@ from sqlalchemy import text
 
 from user_service.fixture_bootstrap import S3RCH_TEST_TENANT
 from user_service.scoped_authority import active_tenant, actor_active, allowed, tenant_network
-from user_service.network_key_policy import network_service_key_allowed
+from user_service.network_key_policy import deployment_service_key_allowed, network_service_key_allowed
 
 router=APIRouter(prefix='/internal/key-authority')
 
@@ -38,6 +38,7 @@ class Query(BaseModel):
     operation: Literal['read','mint','manage','use']
     purpose: Literal['renter','ir','service'] | None=None
     scopes: list[str]=Field(default_factory=list,max_length=32)
+    deployment_operation: Literal['contacts','squad-roster'] | None=None
 
     @model_validator(mode='after')
     def exact_target(self):
@@ -45,6 +46,8 @@ class Query(BaseModel):
             raise ValueError('Exact authority target required')
         if (self.operation=='read')!=(self.purpose is None):
             raise ValueError('Key purpose required outside inventory reads')
+        if self.deployment_operation is not None and (self.scope_kind != 'network' or self.purpose != 'service'):
+            raise ValueError('Deployment operation requires a network service key')
         if any(not s or len(s)>128 for s in self.scopes):
             raise ValueError('Bounded key scope required')
         return self
@@ -91,22 +94,27 @@ async def lookup(body: Query,request: Request,response: Response):
         elif valid and body.scope_kind=='network':
             admin=(await actor_active(session,body.tenant_id,body.subject)
                    and await allowed(session,subject=body.subject,action='network.admin',network=body.network_id))
-            decision=admin and (body.operation=='read' or (
-                network_service_key_allowed(
-                    body.network_id, body.purpose, body.scopes,
-                    canonical_s3rch_test=str(body.tenant_id) == S3RCH_TEST_TENANT['id'],
-                    allow_test_owner_chain=(
-                        body.subject == S3RCH_TEST_NETWORK_OWNER
-                        and body.generation == 'test-reset-v1'
-                        and body.operation in ('manage', 'use')
-                    ),
-                    canonical_portal_test=(
-                        body.tenant_id == PORTAL_TEST_TENANT
-                        and body.subject == PORTAL_TEST_NETWORK_OWNER
-                        and body.generation == 'test-reset-v1'
-                    ),
-                )))
-    return {**body.model_dump(mode='json'),'allowed':bool(decision),'org_admin':bool(admin and body.scope_kind=='organization'),
+            if body.deployment_operation is not None:
+                decision = admin and deployment_service_key_allowed(
+                    body.network_id, body.purpose, body.scopes, body.deployment_operation,
+                )
+            else:
+                decision=admin and (body.operation=='read' or (
+                    network_service_key_allowed(
+                        body.network_id, body.purpose, body.scopes,
+                        canonical_s3rch_test=str(body.tenant_id) == S3RCH_TEST_TENANT['id'],
+                        allow_test_owner_chain=(
+                            body.subject == S3RCH_TEST_NETWORK_OWNER
+                            and body.generation == 'test-reset-v1'
+                            and body.operation in ('manage', 'use')
+                        ),
+                        canonical_portal_test=(
+                            body.tenant_id == PORTAL_TEST_TENANT
+                            and body.subject == PORTAL_TEST_NETWORK_OWNER
+                            and body.generation == 'test-reset-v1'
+                        ),
+                    )))
+    return {**body.model_dump(mode='json', exclude={'deployment_operation'} if body.deployment_operation is None else None),'allowed':bool(decision),'org_admin':bool(admin and body.scope_kind=='organization'),
             'observed_at':datetime.now(UTC).isoformat()}
 
 
