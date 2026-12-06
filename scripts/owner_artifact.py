@@ -16,7 +16,7 @@ PACKAGES = {'user-service': 'user_service', 'operator-ban-store': 'operator_ban_
 MAX_DELIVERY_BYTES = 512 * 1024 * 1024
 
 
-def wheel_snapshot(raw, distribution):
+def wheel_version(raw, distribution):
     package = PACKAGES[distribution]
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         names = archive.namelist()
@@ -36,7 +36,7 @@ def wheel_snapshot(raw, distribution):
         runtime = [n for n in names if not n.startswith(prefix)]
         if package+'/__init__.py' not in runtime or any(not n.startswith(package+'/') for n in runtime):
             raise ValueError('Incomplete or unexpected owner runtime')
-        return version, {n: hashlib.sha256(archive.read(n)).hexdigest() for n in sorted(runtime)}
+        return version
 
 
 def inspect(raw):
@@ -44,20 +44,21 @@ def inspect(raw):
         names = archive.namelist()
         if len(names) != len(set(names)) or len(names) != len(PACKAGES):
             raise ValueError('Owner archive requires exactly two wheels')
-        contracts, versions = {}, set()
+        versions = set()
         for distribution, package in PACKAGES.items():
             matches = [n for n in names if re.fullmatch(re.escape(package)+r'-[^/]+-py3-none-any\.whl', n)]
             if len(matches) != 1:
                 raise ValueError('Missing or ambiguous owner wheel')
-            version, contract = wheel_snapshot(archive.read(matches[0]), distribution)
+            wheel = archive.read(matches[0])
+            version = wheel_version(wheel, distribution)
+            if distribution == 'user-service':
+                digest = hashlib.sha256(wheel).hexdigest()
             if matches[0] != f'{package}-{version}-py3-none-any.whl':
                 raise ValueError('Wheel filename differs from metadata')
             versions.add(version)
-            contracts[distribution] = contract
         if len(versions) != 1:
             raise ValueError('Mixed owner package versions')
-    contract = (json.dumps({'schema_version': 1, 'coverage': 'complete packaged runtime of both owner distributions; installer metadata compatibility is separate', 'packaged_file_sha256': contracts}, sort_keys=True, indent=2)+'\n').encode()
-    return contract, {'schema_version': 1, 'version': versions.pop(), 'artifact_sha256': hashlib.sha256(raw).hexdigest(), 'contract_sha256': hashlib.sha256(contract).hexdigest()}
+    return {'schema_version': 1, 'version': versions.pop(), 'artifact_sha256': digest}
 
 
 def read_regular(path, *, directory=None, limit=MAX_DELIVERY_BYTES):
@@ -106,7 +107,7 @@ def build(directory):
         raw = output.getvalue()
         if len(raw) > MAX_DELIVERY_BYTES:
             raise ValueError('Owner archive exceeds the size limit')
-        _, evidence = inspect(raw)
+        evidence = inspect(raw)
         name = f"user_service-{evidence['version']}.owner.zip"
         temporary = '.owner-' + secrets.token_hex(16)
         stage = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent)
@@ -123,10 +124,9 @@ def build(directory):
 
 
 def export_bundle(raw, directory):
-    contract, evidence = inspect(raw)
+    evidence = inspect(raw)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=False)
-    (directory/'contract.json').write_bytes(contract)
     (directory/'evidence.json').write_text(json.dumps(evidence, sort_keys=True, indent=2)+'\n')
     return evidence
 
@@ -147,8 +147,7 @@ def qualify_bundle(raw, directory, source_sha):
     digest = evidence['artifact_sha256']
     candidate = dict(schema_version=1, line=evidence['version'].rsplit('.', 1)[0],
         purpose='artifact-qualification', stable_release=False, source_sha=source_sha,
-        components={'user-service': dict(version=evidence['version'], contract='contract.json',
-            contract_sha256=evidence['contract_sha256'],
+        components={'user-service': dict(version=evidence['version'],
             artifact=dict(kind='package', uri='urn:sha256:' + digest, sha256=digest))})
     with (directory / 'release.json').open('x') as stream:
         stream.write(json.dumps(candidate, sort_keys=True, indent=2) + '\n')

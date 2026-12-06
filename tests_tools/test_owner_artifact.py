@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import io
 from pathlib import Path
@@ -23,14 +24,26 @@ def pair(directory):
         wheel(directory, distribution)
 
 
-def test_exact_bytes_are_deterministic_and_both_runtimes_covered(tmp_path):
+def test_candidate_identifies_the_whole_tested_user_wheel(tmp_path):
     pair(tmp_path)
+    user_wheel = next(tmp_path.glob('user_service-*.whl'))
     first = owner.build(tmp_path).read_bytes()
     assert owner.build(tmp_path).read_bytes() == first
-    contract, evidence = owner.inspect(first)
-    wheel(tmp_path, 'operator-ban-store', runtime=b'changed\n')
-    changed, different = owner.inspect(owner.build(tmp_path).read_bytes())
-    assert contract != changed and evidence['artifact_sha256'] != different['artifact_sha256']
+    original = owner.inspect(first)
+    assert original == {
+        'schema_version': 1, 'version': '0.1.0',
+        'artifact_sha256': hashlib.sha256(user_wheel.read_bytes()).hexdigest(),
+    }
+
+    wheel(tmp_path, 'operator-ban-store', runtime=b'changed companion\n')
+    changed_companion = owner.build(tmp_path).read_bytes()
+    assert first != changed_companion
+    assert owner.inspect(changed_companion) == original
+
+    wheel(tmp_path, 'user-service', runtime=b'changed service\n')
+    updated = owner.inspect(owner.build(tmp_path).read_bytes())
+    assert updated['artifact_sha256'] == hashlib.sha256(user_wheel.read_bytes()).hexdigest()
+    assert updated['artifact_sha256'] != original['artifact_sha256']
 
 
 @pytest.mark.parametrize('case', ['missing', 'extra', 'mixed', 'filename', 'identity', 'unsafe', 'duplicate'])
@@ -70,13 +83,13 @@ def test_current_source_qualification_does_not_rewrite_prior_candidate(tmp_path)
     archive = owner.build(tmp_path)
     current = tmp_path / 'current'
     owner.qualify(archive, current, 'b' * 40)
-    verifier.verify(current / 'release.json', current / 'contract.json', current / 'evidence.json', 'user-service')
+    verifier.verify(current / 'release.json', current / 'evidence.json', 'user-service')
     manifest = json.loads((current / 'release.json').read_text())
     assert manifest['source_sha'] == 'b' * 40
     assert manifest['stable_release'] is False and manifest['purpose'] == 'artifact-qualification'
     assert {p.name: p.read_bytes() for p in old.iterdir()} == retained
     with pytest.raises(ValueError, match='artifact differs'):
-        verifier.verify(old / 'release.json', current / 'contract.json', current / 'evidence.json', 'user-service')
+        verifier.verify(old / 'release.json', current / 'evidence.json', 'user-service')
     with pytest.raises(FileExistsError):
         owner.qualify(archive, current, 'c' * 40)
 
@@ -101,7 +114,7 @@ def test_qualification_stays_outside_flat_publisher_inventory(tmp_path):
     assert (qualification / 'release.json').is_file()
     # Reproduce the old upload layout: strict producer validation must refuse.
     (dist / 'qualification').mkdir()
-    (dist / 'qualification' / 'contract.json').write_text('{}')
+    (dist / 'qualification' / 'release.json').write_text('{}')
     with pytest.raises(ValueError, match='flat regular files'):
         owner.verify_delivery(dist)
 
@@ -202,8 +215,8 @@ def test_cli_preserves_job_archive_and_qualification_contract(job_directories, c
     owner.main(['qualify', str(archive), str(qualification), 'a' * 40])
     owner.main(['verify-delivery', str(artifacts)])
 
-    assert (qualification / 'contract.json').read_bytes() == owner.inspect(archive.read_bytes())[0]
-    assert (qualification / 'release.json').is_file()
+    assert {path.name for path in qualification.iterdir()} == {'release.json', 'evidence.json'}
+    assert owner.inspect(archive.read_bytes())['version'] == '0.1.0'
 
 
 @pytest.mark.parametrize('command', ['build', 'verify-delivery'])
