@@ -15,6 +15,7 @@ unset REGISTRY_TOKEN
 docker pull --platform linux/amd64 "$image"
 rm -rf -- "$DOCKER_CONFIG"
 docker save "$image" -o "$scratch/image.tar"
-python3 scripts/review_image.py "$scratch/image.tar" "$scratch/layers" "$digest"
+review_script="$PWD/scripts/review_image.py"
+(cd -- "$scratch" && python3 "$review_script" image.tar layers "$digest")
 bash scripts/scan-image-secrets.sh "$scratch/layers"
 printf 'HISTORICAL_IMAGE_SECRET_SCAN_PASSED=%s\n' "$digest"
