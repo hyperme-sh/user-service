@@ -1,4 +1,4 @@
-"""Readiness refuses migrator credentials or an unbound TEST generation."""
+"""Readiness requires restricted database credentials and the configured authority seal."""
 
 import hashlib
 import json
@@ -52,8 +52,58 @@ def matches_seed(row, generation, manifest, runtime_source):
     return json.loads(attestation) == expected
 
 
+async def check_authority_seal(db, production_generation, production_manifest):
+    if production_generation is not None or production_manifest is not None:
+        if any(name in os.environ for name in (
+            "USER_TEST_FIXTURE_GENERATION", "USER_TEST_FIXTURE_SHA256", "USER_TEST_SEED_COMPATIBILITY",
+        )):
+            raise RuntimeError("Production and TEST readiness bindings cannot be combined")
+        if (
+            not re.fullmatch(r"production-v[1-9][0-9]{0,115}", production_generation or "")
+            or not re.fullmatch(r"[a-f0-9]{64}", production_manifest or "")
+        ):
+            raise RuntimeError("Exact production generation and manifest bindings required")
+        row = (await db.execute(
+            text("SELECT generation,manifest_sha256 FROM authority_fixture_generation")
+        )).one_or_none()
+        if row is None or tuple(row) != (production_generation, production_manifest):
+            raise RuntimeError("Configured production authority seal differs from the database")
+        return
+
+    generation = os.environ.get("USER_TEST_FIXTURE_GENERATION")
+    if not generation and await db.scalar(
+        text("SELECT count(*) FROM authority_fixture_generation")
+    ):
+        raise RuntimeError(
+            "Seeded TEST generation requires explicit readiness bindings"
+        )
+    if generation:
+        manifest = os.environ.get("USER_TEST_FIXTURE_SHA256", "")
+        source = os.environ.get("GIT_SHA", "")
+        if (
+            re.fullmatch("[a-f0-9]{64}", manifest) is None
+            or re.fullmatch("[a-f0-9]{40}", source) is None
+        ):
+            raise RuntimeError("Exact TEST manifest and source bindings required")
+        row = (
+            await db.execute(
+                text(
+                    "SELECT generation,manifest_sha256,source_sha,subjects_sha256 FROM authority_fixture_generation"
+                )
+            )
+        ).one_or_none()
+        if not matches_seed(row, generation, manifest, source):
+            raise RuntimeError(
+                "Configured fixture generation is not seeded for this runtime"
+            )
+
+
 async def check(engine):
+    production_generation = os.environ.get("USER_PRODUCTION_AUTHORITY_GENERATION")
+    production_manifest = os.environ.get("USER_PRODUCTION_AUTHORITY_MANIFEST_SHA256")
     if os.environ.get("USER_SCOPED_AUTHORITY_REQUIRED") != "1":
+        if production_generation is not None or production_manifest is not None:
+            raise RuntimeError("Production authority seal requires scoped authority")
         if os.environ.get("USER_TEST_FIXTURE_GENERATION"):
             raise RuntimeError("Canonical TEST generation requires scoped authority")
         # A sealed canonical database must never silently select legacy guards,
@@ -151,29 +201,4 @@ async def check(engine):
                 raise RuntimeError("Authority row security is missing")
             if flags[2] in {role["rolname"] for role in roles}:
                 raise RuntimeError("Runtime owns an authority RLS table")
-        generation = os.environ.get("USER_TEST_FIXTURE_GENERATION")
-        if not generation and await db.scalar(
-            text("SELECT count(*) FROM authority_fixture_generation")
-        ):
-            raise RuntimeError(
-                "Seeded TEST generation requires explicit readiness bindings"
-            )
-        if generation:
-            manifest = os.environ.get("USER_TEST_FIXTURE_SHA256", "")
-            source = os.environ.get("GIT_SHA", "")
-            if (
-                re.fullmatch("[a-f0-9]{64}", manifest) is None
-                or re.fullmatch("[a-f0-9]{40}", source) is None
-            ):
-                raise RuntimeError("Exact TEST manifest and source bindings required")
-            row = (
-                await db.execute(
-                    text(
-                        "SELECT generation,manifest_sha256,source_sha,subjects_sha256 FROM authority_fixture_generation"
-                    )
-                )
-            ).one_or_none()
-            if not matches_seed(row, generation, manifest, source):
-                raise RuntimeError(
-                    "Configured fixture generation is not seeded for this runtime"
-                )
+        await check_authority_seal(db, production_generation, production_manifest)
