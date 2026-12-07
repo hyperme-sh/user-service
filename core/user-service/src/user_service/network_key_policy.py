@@ -1,5 +1,28 @@
 """Explicit service-key scopes for a currently authorized network owner."""
 
+from uuid import UUID
+
+
+# Matches the production Spanopticon catalog in FyberLabs/infra.
+S3RCH_PRODUCTION_TENANT = UUID("ab07a33b-a618-4db5-bb4a-a35475459fc0")
+S3RCH_SITE_OPERATION = "s3rch-site"
+S3RCH_SITE_SCOPES = frozenset({"oracles:attest", "payments:access", "turn:allocate"})
+
+
+def s3rch_site_key_allowed(tenant, network, purpose, scopes, operation, deployment_operation):
+    """Allow the fixed profile only through workload mint and ordinary use or revoke."""
+    return (
+        tenant == S3RCH_PRODUCTION_TENANT
+        and network == "s3r.ch"
+        and purpose == "service"
+        and len(scopes) == len(S3RCH_SITE_SCOPES)
+        and frozenset(scopes) == S3RCH_SITE_SCOPES
+        and (
+            (operation == "mint" and deployment_operation == S3RCH_SITE_OPERATION)
+            or (operation in {"use", "manage"} and deployment_operation is None)
+        )
+    )
+
 _S3RCH_SCOPES = frozenset({
     "oracles:attest",
     "storage:media:read",

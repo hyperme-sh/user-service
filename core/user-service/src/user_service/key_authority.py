@@ -15,7 +15,13 @@ from sqlalchemy import text
 from user_service.fixture_bootstrap import S3RCH_TEST_TENANT
 from user_service.startup_identity import startup_scope_identity
 from user_service.scoped_authority import active_tenant, actor_active, allowed, tenant_network
-from user_service.network_key_policy import deployment_service_key_allowed, network_service_key_allowed
+from user_service.network_key_policy import (
+    S3RCH_SITE_OPERATION,
+    S3RCH_SITE_SCOPES,
+    deployment_service_key_allowed,
+    network_service_key_allowed,
+    s3rch_site_key_allowed,
+)
 
 router=APIRouter(prefix='/internal/key-authority')
 
@@ -39,7 +45,7 @@ class Query(BaseModel):
     operation: Literal['read','mint','manage','use']
     purpose: Literal['renter','ir','service'] | None=None
     scopes: list[str]=Field(default_factory=list,max_length=32)
-    deployment_operation: Literal['contacts','squad-roster'] | None=None
+    deployment_operation: Literal['contacts','squad-roster','s3rch-site'] | None=None
 
     @model_validator(mode='after')
     def exact_target(self):
@@ -101,7 +107,13 @@ async def lookup(body: Query,request: Request,response: Response):
         elif valid and body.scope_kind=='network':
             admin=(await actor_active(session,body.tenant_id,body.subject)
                    and await allowed(session,subject=body.subject,action='network.admin',network=body.network_id))
-            if body.deployment_operation is not None:
+            if (body.deployment_operation == S3RCH_SITE_OPERATION
+                    or (S3RCH_SITE_SCOPES - {"oracles:attest"}).intersection(body.scopes)):
+                decision = admin and s3rch_site_key_allowed(
+                    body.tenant_id, body.network_id, body.purpose, body.scopes,
+                    body.operation, body.deployment_operation,
+                )
+            elif body.deployment_operation is not None:
                 decision = admin and deployment_service_key_allowed(
                     body.network_id, body.purpose, body.scopes, body.deployment_operation,
                 )
