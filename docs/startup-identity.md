@@ -32,6 +32,16 @@ subject and issuer. Ordinary startup requests can replay this mapping after the
 job succeeds. Conflicting person, subject, scope or organization records stop
 the transaction.
 
+The stored owner mapping in `startup_identity_bindings` is compared with the
+configured envelope. A stored row is accepted when its `mapping_sha256` equals
+the configured envelope's fingerprint, or when it equals the fingerprint of the
+configured envelope with `binding.sea_public_key` replaced by the stored
+`sea_public_key` (and `binding_sha256` recomputed). In that second case,
+reconciliation and Auth broker binding update the stored `sea_public_key` and
+`mapping_sha256` to the configured values in the same locked transaction. Any
+other difference still raises the existing conflict. Read paths that check the
+stored row accept the same SEA-only difference without writing.
+
 The small additive identity contract is copied byte-for-byte from the source
 revision recorded in `startup_contract_source.json`. Its digest is checked by
 unit tests. This avoids changing transitive dependency pins or package versions.

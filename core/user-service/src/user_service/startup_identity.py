@@ -1,7 +1,8 @@
 """Scoped person and organization reconciliation; callers own the transaction."""
+import json
 import uuid
 from sqlalchemy import text
-from user_service._startup_contract import validate, fingerprint
+from user_service._startup_contract import validate, fingerprint, InvalidBinding
 from controlplane_tenancy.tenant_guc import set_current_tenant_id_guc
 
 
@@ -37,7 +38,7 @@ def require_site_owner(config, subject, mapping):
 def person_plan(config, binding, people, *, verified_subject=None):
     """Pure conflict rules; email detects conflicts but never selects an identity."""
     config=validate(config)
-    if binding and binding['mapping_sha256'] != fingerprint(config):
+    if binding and not stored_mapping_matches(config, binding):
         raise StartupConflict('Configured startup mapping differs')
     if len(people) > 1: raise StartupConflict('Multiple person bindings conflict')
     person = people[0] if people else None
@@ -66,6 +67,42 @@ def person_plan(config, binding, people, *, verified_subject=None):
 
 async def one(db, sql, parameters):
     return (await db.execute(text(sql), parameters)).mappings().one_or_none()
+
+
+def config_with_stored_sea(config, binding):
+    """Return the configured envelope carrying the stored SEA public key."""
+    config = validate(config)
+    stored_sea = binding['sea_public_key']
+    if stored_sea == config['binding']['sea_public_key']:
+        return config
+    from user_service._startup_contract import binding_fingerprint
+    previous = json.loads(json.dumps(config))
+    previous['binding']['sea_public_key'] = stored_sea
+    previous['binding_sha256'] = binding_fingerprint(previous['binding'])
+    return validate(previous)
+
+
+def stored_mapping_matches(config, binding):
+    """Accept the stored owner mapping when only the configured SEA key differs."""
+    stored = binding['mapping_sha256']
+    if stored == fingerprint(config):
+        return True
+    try:
+        return stored == fingerprint(config_with_stored_sea(config, binding))
+    except (InvalidBinding, KeyError, TypeError):
+        return False
+
+
+async def refresh_stored_sea(db, config, binding):
+    """Refresh a SEA-only difference in the caller's locked transaction."""
+    if binding is None or binding['mapping_sha256'] == fingerprint(config):
+        return
+    if not stored_mapping_matches(config, binding):
+        return
+    await db.execute(text("""UPDATE startup_identity_bindings
+        SET sea_public_key=:sea, mapping_sha256=:mapping WHERE tenant_id=:tenant"""),
+        {'tenant': uuid.UUID(config['owner']['tenant_id']), 'sea': config['binding']['sea_public_key'],
+         'mapping': fingerprint(config)})
 
 
 async def prepare_scope(db, config):
@@ -113,6 +150,7 @@ async def reconcile(db, config, *, verified_subject=None, verified_mapping=None)
         FROM users WHERE tenant_id=:tenant AND (lower(email)=:email OR sso_provider_id=:external
             OR keycloak_sub=:verified) FOR UPDATE'''), params)).mappings().all()
     person = person_plan(config, binding, people, verified_subject=verified_subject)
+    await refresh_stored_sea(db, config, binding)
     oidc = config['binding'].get('oidc')
     if person is None:
         params['user'] = uuid.UUID(oidc['broker_subject']) if oidc else uuid.uuid4()
@@ -189,8 +227,9 @@ async def reconcile(db, config, *, verified_subject=None, verified_mapping=None)
 async def bind_broker(db, config, subject):
     tenant = await prepare_scope(db, config)
     binding = await one(db, 'SELECT * FROM startup_identity_bindings WHERE tenant_id=:tenant FOR UPDATE', {'tenant':tenant})
-    if not binding or binding['mapping_sha256'] != fingerprint(config):
+    if not binding or not stored_mapping_matches(config, binding):
         raise StartupConflict('Reconciled person required before broker binding')
+    await refresh_stored_sea(db, config, binding)
     # Auth may establish only the chosen opaque person subject; existing subjects
     # are preserved, never replaced through a replay or email match.
     if site_owner(config) and not binding['broker_subject']:
@@ -230,17 +269,25 @@ async def active_startup_person(db, tenant, subject):
         platform = (await db.execute(text('SELECT is_active,deleted_at FROM users WHERE tenant_id IS NULL AND keycloak_sub=:subject'), {'subject':subject})).mappings().all()
         if len(platform)>1 or (platform and (not platform[0]['is_active'] or platform[0]['deleted_at'] is not None)): return False
     async with scope(db,tenant):
-        return bool(await db.scalar(text("""SELECT EXISTS(SELECT 1 FROM startup_identity_bindings b
+        rows = (await db.execute(text("""SELECT b.mapping_sha256, b.sea_public_key FROM startup_identity_bindings b
             JOIN users u ON u.id=b.user_id AND u.tenant_id=b.tenant_id
-            WHERE b.tenant_id=:tenant AND b.mapping_sha256=:mapping AND b.broker_subject=:subject
-            AND u.keycloak_sub=:subject AND u.sso_provider_id=:external AND u.is_active AND u.deleted_at IS NULL)"""),
-            {'tenant':tenant,'mapping':fingerprint(config),'subject':subject,'external':external_key(config)}))
+            WHERE b.tenant_id=:tenant AND b.broker_subject=:subject
+            AND u.keycloak_sub=:subject AND u.sso_provider_id=:external AND u.is_active AND u.deleted_at IS NULL"""),
+            {'tenant':tenant,'subject':subject,'external':external_key(config)})).mappings().all()
+        return len(rows) == 1 and stored_mapping_matches(config, rows[0])
 
 
 async def startup_scope_identity(db,tenant,subject):
     if not await active_startup_person(db,tenant,subject):return None
     from user_service.scoped_authority import scope
     async with scope(db,tenant):
-        row=await one(db,'SELECT user_id,mapping_sha256 FROM startup_identity_bindings WHERE tenant_id=:tenant AND broker_subject=:subject',
+        row=await one(db,'SELECT user_id FROM startup_identity_bindings WHERE tenant_id=:tenant AND broker_subject=:subject',
                       {'tenant':tenant,'subject':subject})
-        return (row['user_id'],'startup-v1',row['mapping_sha256']) if row else None
+        if not row:return None
+        # active_startup_person already accepted this row; report the configured
+        # envelope's fingerprint so a pending SEA-only refresh is not exposed.
+        import os
+        from pathlib import Path
+        from user_service._startup_contract import load
+        config=load(Path(os.environ.get('STARTUP_IDENTITY_CONFIG_FILE','')))
+        return (row['user_id'],'startup-v1',fingerprint(config))
