@@ -45,6 +45,8 @@ class Query(BaseModel):
     operation: Literal['read','mint','manage','use']
     purpose: Literal['renter','ir','service'] | None=None
     scopes: list[str]=Field(default_factory=list,max_length=32)
+    # s3rch-site selects mint authorization only. API Keys persists an ordinary
+    # owner binding with a null database rotation operation.
     deployment_operation: Literal['contacts','squad-roster','s3rch-site'] | None=None
 
     @model_validator(mode='after')
