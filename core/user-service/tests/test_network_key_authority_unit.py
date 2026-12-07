@@ -164,3 +164,64 @@ async def test_startup_key_authority_requires_current_binding_and_grant(monkeypa
                 tenant=tenant, organization=organization,
             )
     binding.assert_awaited_once_with(session, tenant, subject)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation,deployment,change,expected", [
+    ("mint", "s3rch-site", "", True),
+    ("mint", None, "", False),
+    ("mint", "squad-roster", "", False),
+    ("use", None, "", True),
+    ("manage", None, "", True),
+    ("use", "s3rch-site", "", False),
+    ("mint", "s3rch-site", "tenant", False),
+    ("mint", "s3rch-site", "purpose", False),
+    ("mint", "s3rch-site", "extra-scope", False),
+    ("mint", "s3rch-site", "missing-scope", False),
+    ("mint", "s3rch-site", "duplicate-scope", False),
+    ("mint", "s3rch-site", "no-grant", False),
+    ("use", None, "inactive", False),
+])
+async def test_site_key_requires_exact_production_profile_and_current_admin(
+    monkeypatch, operation, deployment, change, expected,
+):
+    from user_service.network_key_policy import S3RCH_PRODUCTION_TENANT
+
+    tenant = UUID(owner.S3RCH_TEST_TENANT["id"]) if change == "tenant" else S3RCH_PRODUCTION_TENANT
+    scopes = ["oracles:attest", "payments:access", "turn:allocate"]
+    if change == "extra-scope":
+        scopes.append("storage:objects:read")
+    if change == "missing-scope":
+        scopes.pop()
+    if change == "duplicate-scope":
+        scopes[-1] = scopes[0]
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        def begin(self):
+            return self
+
+        async def execute(self, *_):
+            return SimpleNamespace(one_or_none=lambda: ("production-seal", "a" * 64))
+
+    monkeypatch.setattr(owner, "active_tenant", AsyncMock(return_value=True))
+    monkeypatch.setattr(owner, "tenant_network", AsyncMock(return_value="s3r.ch"))
+    monkeypatch.setattr(owner, "actor_active", AsyncMock(return_value=change != "inactive"))
+    monkeypatch.setattr(owner, "allowed", AsyncMock(return_value=change != "no-grant"))
+    body = owner.Query(
+        request_id=uuid4(), subject="network-admin", tenant_id=tenant, network_id="s3r.ch",
+        scope_kind="network", generation="production-seal", manifest_sha256="a" * 64,
+        operation=operation, purpose="renter" if change == "purpose" else "service", scopes=scopes,
+        deployment_operation=deployment if change != "purpose" else None,
+    )
+    request = Request({
+        "type": "http", "method": "POST", "path": "/",
+        "headers": [(b"x-tenant-id", str(tenant).encode())],
+        "app": SimpleNamespace(state=SimpleNamespace(session_maker=Session)),
+    })
+    assert (await owner.lookup(body, request, Response()))["allowed"] is expected
