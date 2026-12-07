@@ -23,6 +23,15 @@ hash and the expected opaque `subject`. Binding preserves an existing subject;
 a new broker uses the chosen person ID. Email never supplies a broker subject.
 Keep read, reconciliation and Auth binding credentials distinct.
 
+For the production FyberLabs owner on `microsoft-hyperme`, the private CI job
+runs `python -m user_service.startup_site_owner SUBJECT MAPPING_SHA256`.
+CI obtains the Keycloak UUID from the exact site federated link and hashes the
+same configured envelope that User loads. User records the verified subject
+alongside its own person ID, or reuses an active Portal tenant row with that
+subject and issuer. Ordinary startup requests can replay this mapping after the
+job succeeds. Conflicting person, subject, scope or organization records stop
+the transaction.
+
 The small additive identity contract is copied byte-for-byte from the source
 revision recorded in `startup_contract_source.json`. Its digest is checked by
 unit tests. This avoids changing transitive dependency pins or package versions.
