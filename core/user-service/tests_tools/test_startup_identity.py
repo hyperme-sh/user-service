@@ -63,6 +63,59 @@ class StartupIdentityTests(unittest.TestCase):
             self.assertEqual(error.exception.status_code,503)
 
 
+class SiteOwnerTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from user_service._startup_contract import binding_fingerprint
+        self.config = json.loads((Path(__file__).parent/'startup-identity.json').read_text())
+        binding = self.config['binding']
+        binding['organizations'] = {'fyberlabs': binding['organizations']['fyberlabs'] | {'roles': ['owner']}}
+        binding['platform_admin'] = {'hyperme.sh': False, 'spanopticon': False}
+        binding['keycloak_admin'] = {'realm': 'controlplane', 'enabled': False}
+        binding['entra']['broker'] = 'microsoft-hyperme'
+        self.config['owner'].update(network_id='hyperme.sh', broker={
+            'issuer': 'https://auth.hyperme.sh/realms/controlplane', 'audience': 'controlplane-frontend'})
+        self.config['binding_sha256'] = binding_fingerprint(binding)
+        self.subject = '00000000-0000-4000-8000-000000000112'
+
+    async def test_new_owner_stores_independently_verified_subject(self):
+        from unittest.mock import AsyncMock, MagicMock
+        from uuid import UUID
+        from user_service.startup_identity import reconcile
+        db = MagicMock()
+        db.execute = AsyncMock(return_value=MagicMock())
+        db.execute.return_value.mappings.return_value.all.return_value = []
+        db.scalar = AsyncMock(return_value=None)
+        with patch('user_service.startup_identity.prepare_scope', return_value=UUID(self.config['owner']['tenant_id'])), \
+                patch('user_service.scoped_authority.scope', return_value=MagicMock()), \
+                patch('user_service.startup_identity.one', side_effect=[None, None, None]):
+            result = await reconcile(db, self.config, verified_subject=self.subject,
+                                     verified_mapping=fingerprint(self.config))
+        self.assertNotEqual(result['person_id'], self.subject)
+        self.assertEqual(result['broker_subject'], self.subject)
+        writes = [(str(c.args[0]), c.args[1]) for c in db.execute.await_args_list if 'INSERT INTO' in str(c.args[0])]
+        user, = [params for sql, params in writes if 'INSERT INTO users ' in sql]
+        binding, = [params for sql, params in writes if 'INSERT INTO startup_identity_bindings' in sql]
+        self.assertEqual(user['verified'], binding['subject'])
+        self.assertEqual(binding['subject'], self.subject)
+
+    def test_first_portal_login_and_bound_replay_require_exact_subject(self):
+        from user_service.startup_identity import require_site_owner, SITE_ISSUER
+        require_site_owner(self.config, self.subject, fingerprint(self.config))
+        with self.assertRaises(StartupConflict):
+            require_site_owner(self.config, self.subject, '0' * 64)
+        row = {'id': '00000000-0000-4000-8000-000000000110',
+               'email': self.config['owner']['profile']['email'], 'is_active': True, 'deleted_at': None,
+               'sso_provider_id': SITE_ISSUER, 'keycloak_sub': self.subject}
+        self.assertEqual(person_plan(self.config, None, [row], verified_subject=self.subject), row)
+        for conflict in ({'keycloak_sub': None}, {'keycloak_sub': row['id']}, {'is_active': False},
+                         {'sso_provider_id': 'different-issuer'}):
+            with self.subTest(conflict=conflict), self.assertRaises(StartupConflict):
+                person_plan(self.config, None, [row | conflict], verified_subject=self.subject)
+        row['sso_provider_id'] = external_key(self.config)
+        binding = {'mapping_sha256': fingerprint(self.config), 'user_id': row['id']}
+        self.assertEqual(person_plan(self.config, binding, [row], verified_subject=self.subject), row)
+
+
 class ScopeConfigurationTests(unittest.IsolatedAsyncioTestCase):
     async def test_mixed_tenant_mapping_refused_before_database_access(self):
         from user_service.startup_identity import prepare_scope

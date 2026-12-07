@@ -16,7 +16,25 @@ def external_key(config):
     return 'entra:' + binding['entra']['tenant_id'] + ':' + binding['entra']['object_id']
 
 
-def person_plan(config, binding, people):
+SITE_ISSUER = 'https://auth.hyperme.sh/realms/controlplane'
+
+
+def site_owner(config):
+    return config['binding'].get('entra', {}).get('broker') == 'microsoft-hyperme'
+
+
+def require_site_owner(config, subject, mapping):
+    binding = config['binding']
+    if (not site_owner(config) or fingerprint(config) != mapping or not uuid.UUID(subject).int
+            or str(uuid.UUID(subject)) != subject or config['owner']['network_id'] != 'hyperme.sh'
+            or config['owner']['broker'] != {'issuer': SITE_ISSUER, 'audience': 'controlplane-frontend'}
+            or set(binding['organizations']) != {'fyberlabs'}
+            or binding['organizations']['fyberlabs']['roles'] != ['owner']
+            or any(binding['platform_admin'].values()) or binding['keycloak_admin']['enabled']):
+        raise StartupConflict('Expected the verified production FyberLabs owner')
+
+
+def person_plan(config, binding, people, *, verified_subject=None):
     """Pure conflict rules; email detects conflicts but never selects an identity."""
     config=validate(config)
     if binding and binding['mapping_sha256'] != fingerprint(config):
@@ -26,7 +44,13 @@ def person_plan(config, binding, people):
     if person:
         if person.get('keycloak_sub') and len(person['keycloak_sub'])>250:
             raise StartupConflict('Existing broker subject exceeds startup policy storage')
-        if (person['sso_provider_id'] != external_key(config) or not person['is_active'] or person['deleted_at'] is not None or
+        existing_subject = person.get('keycloak_sub')
+        portal_login = (verified_subject is not None and binding is None and existing_subject == verified_subject
+                        and person['sso_provider_id'] == SITE_ISSUER)
+        if verified_subject is not None and existing_subject not in (None, verified_subject):
+            raise StartupConflict('Verified subject conflicts with existing person')
+        if ((person['sso_provider_id'] != external_key(config) and not portal_login)
+                or not person['is_active'] or person['deleted_at'] is not None or
                 person['email'].lower() != config['owner']['profile']['email'].lower()):
             raise StartupConflict('Person ' + str(person['id']) + ' conflicts with configured external_binding')
         oidc = config['binding'].get('oidc')
@@ -59,23 +83,48 @@ async def prepare_scope(db, config):
     return tenant
 
 
-async def reconcile(db, config):
+async def reconcile(db, config, *, verified_subject=None, verified_mapping=None):
     config=validate(config)
+    if verified_subject is not None:
+        require_site_owner(config, verified_subject, verified_mapping)
     tenant = await prepare_scope(db, config)
     params = {'tenant':tenant, 'external':external_key(config), 'email':config['owner']['profile']['email'].lower()}
     binding = await one(db, 'SELECT * FROM startup_identity_bindings WHERE tenant_id=:tenant FOR UPDATE', params)
+    if verified_subject is not None:
+        if binding and binding['broker_subject'] not in (None, verified_subject):
+            raise StartupConflict('Stored owner has a different broker subject')
+        await db.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:subject,0))'), {'subject': verified_subject})
+        from user_service.scoped_authority import scope
+        async with scope(db):
+            profiles = (await db.execute(text('''SELECT keycloak_sub,is_active,deleted_at,sso_provider_id
+                FROM users WHERE tenant_id IS NULL AND (keycloak_sub=:subject OR lower(email)=:email)
+                FOR UPDATE'''), {'subject': verified_subject, 'email': params['email']})).mappings().all()
+            if profiles and (len(profiles) != 1 or profiles[0]['keycloak_sub'] != verified_subject
+                             or not profiles[0]['is_active'] or profiles[0]['deleted_at'] is not None
+                             or profiles[0]['sso_provider_id'] not in (None, SITE_ISSUER)):
+                raise StartupConflict('Existing platform owner conflicts')
+            if await db.scalar(text('SELECT EXISTS(SELECT 1 FROM identity_retirements WHERE subject=:subject)'),
+                               {'subject': verified_subject}):
+                raise StartupConflict('Verified owner subject was retired')
+    elif site_owner(config) and (not binding or not binding['broker_subject']):
+        raise StartupConflict('Verified site owner reconciliation required')
+    params['verified'] = verified_subject
     people = (await db.execute(text('''SELECT id,email,sso_provider_id,is_active,deleted_at,keycloak_sub
-        FROM users WHERE tenant_id=:tenant AND (lower(email)=:email OR sso_provider_id=:external) FOR UPDATE'''), params)).mappings().all()
-    person = person_plan(config, binding, people)
+        FROM users WHERE tenant_id=:tenant AND (lower(email)=:email OR sso_provider_id=:external
+            OR keycloak_sub=:verified) FOR UPDATE'''), params)).mappings().all()
+    person = person_plan(config, binding, people, verified_subject=verified_subject)
     oidc = config['binding'].get('oidc')
     if person is None:
         params['user'] = uuid.UUID(oidc['broker_subject']) if oidc else uuid.uuid4()
-        await db.execute(text('''INSERT INTO users (id,tenant_id,first_name,last_name,email,gender,is_active,sso_provider_id)
-            VALUES (:user,:tenant,'Configured','Operator',:email,'unspecified',true,:external)'''), params)
-        subject = None
+        await db.execute(text('''INSERT INTO users (id,tenant_id,first_name,last_name,email,gender,is_active,sso_provider_id,keycloak_sub)
+            VALUES (:user,:tenant,'Configured','Operator',:email,'unspecified',true,:external,:verified)'''), params)
+        subject = verified_subject
     else:
         params['user'] = person['id']
-        subject = person['keycloak_sub']
+        subject = verified_subject or person['keycloak_sub']
+        if verified_subject and (person['keycloak_sub'] is None or person['sso_provider_id'] != params['external']):
+            await db.execute(text('''UPDATE users SET keycloak_sub=:verified, sso_provider_id=:external
+                WHERE tenant_id=:tenant AND id=:user'''), params)
     if binding is None:
         values = {**params, 'mapping': fingerprint(config), 'sea': config['binding']['sea_public_key'],
                   'subject': subject}
@@ -91,6 +140,9 @@ async def reconcile(db, config):
                 VALUES (:tenant,:user,:entra_tenant,:entra_account,:mapping,:sea,:subject)"""),
                 {**values, 'entra_tenant': uuid.UUID(entra['tenant_id']),
                  'entra_account': uuid.UUID(entra['object_id'])})
+    elif verified_subject and binding['broker_subject'] is None:
+        await db.execute(text('''UPDATE startup_identity_bindings SET broker_subject=:verified
+            WHERE tenant_id=:tenant AND user_id=:user'''), params)
     elif binding['broker_subject'] != subject:
         raise StartupConflict('Stored broker subject differs from person')
     organizations = []
@@ -141,6 +193,8 @@ async def bind_broker(db, config, subject):
         raise StartupConflict('Reconciled person required before broker binding')
     # Auth may establish only the chosen opaque person subject; existing subjects
     # are preserved, never replaced through a replay or email match.
+    if site_owner(config) and not binding['broker_subject']:
+        raise StartupConflict('Verified site owner reconciliation required')
     expected = binding['broker_subject'] or str(binding['user_id'])
     if subject != expected: raise StartupConflict('Broker subject conflicts with configured person')
     person = await one(db, 'SELECT keycloak_sub FROM users WHERE id=:user AND tenant_id=:tenant FOR UPDATE',
