@@ -4,11 +4,12 @@ import argparse
 import hashlib
 from importlib.resources import files
 import json
-import os
 from pathlib import Path
 import re
 import uuid
 from sqlalchemy import create_engine, text
+
+from user_service.operator_output import open_new_private_output
 
 NAMESPACE = uuid.UUID("55462e7c-b03c-494c-aaba-e5e0f7b46097")
 
@@ -460,30 +461,32 @@ def seed(
     }
 
 
-if __name__ == "__main__":
+def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     for arg in ["manifest", "subject-bindings", "database-url-file", "receipt"]:
         p.add_argument("--" + arg, type=Path, required=True)
     for arg in ["generation", "issuer", "manifest-sha256", "source-sha"]:
         p.add_argument("--" + arg, required=True)
-    a = p.parse_args()
-    engine = create_engine(a.database_url_file.read_text().strip())
-    descriptor = os.open(a.receipt, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        result = seed(
-            engine,
-            a.manifest.read_bytes(),
-            a.subject_bindings.read_bytes(),
-            generation=a.generation,
-            issuer=a.issuer,
-            manifest_sha256=a.manifest_sha256,
-            source_sha=a.source_sha,
-        )
-        with os.fdopen(descriptor, "w") as stream:
+    a = p.parse_args(argv)
+    database_url = a.database_url_file.read_text().strip()
+    with open_new_private_output(a.receipt) as stream:
+        engine = create_engine(database_url)
+        try:
+            result = seed(
+                engine,
+                a.manifest.read_bytes(),
+                a.subject_bindings.read_bytes(),
+                generation=a.generation,
+                issuer=a.issuer,
+                manifest_sha256=a.manifest_sha256,
+                source_sha=a.source_sha,
+            )
             json.dump(result, stream, indent=2)
             stream.write("\n")
-        print(
-            "Configured User fixture generation seeded; runtime acceptance remains separate"
-        )
-    finally:
-        engine.dispose()
+        finally:
+            engine.dispose()
+    print("Configured User fixture generation seeded; runtime acceptance remains separate")
+
+
+if __name__ == "__main__":
+    main()

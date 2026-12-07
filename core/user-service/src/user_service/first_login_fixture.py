@@ -4,7 +4,6 @@ Not a public API. Infra must fence acceptance, stop existing sessions, and retai
 this private journal through logout/restoration. No identity-provider mutation.
 """
 import argparse
-from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -14,31 +13,11 @@ import stat
 
 from sqlalchemy import create_engine, text
 from user_service.fixture_bootstrap import validate, identifier
+from user_service.operator_output import open_private_output_parent as open_journal_directory
 
 
 def encode(value):
     return (json.dumps(value, sort_keys=True, indent=2) + '\n').encode()
-
-
-@contextmanager
-def open_journal_directory(path):
-    path = Path(path).absolute()
-    if not path.name or '..' in path.parts:
-        raise ValueError('Journal must name a file without parent traversal')
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    directory = os.open(path.anchor, flags)
-    try:
-        # Keep each parent pinned while opening its child without following links.
-        for component in path.parent.parts[1:]:
-            child = os.open(component, flags, dir_fd=directory)
-            os.close(directory)
-            directory = child
-        meta = os.fstat(directory)
-        if meta.st_uid != os.geteuid() or meta.st_mode & 0o077:
-            raise ValueError('Private operator-owned journal directory required')
-        yield directory, path.name
-    finally:
-        os.close(directory)
 
 
 def write_new(journal, value):
