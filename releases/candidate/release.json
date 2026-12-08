@@ -3,10 +3,10 @@
     "user-service": {
       "artifact": {
         "kind": "package",
-        "sha256": "3073329b1ed3c7a3974480e8837e2128d5c9f677fc20efff6c838048df3281dc",
-        "uri": "urn:sha256:3073329b1ed3c7a3974480e8837e2128d5c9f677fc20efff6c838048df3281dc"
+        "sha256": "43f4d93966f8122246822f2b74362622822e94fe436bcd89b7592a2c56d117c1",
+        "uri": "urn:sha256:43f4d93966f8122246822f2b74362622822e94fe436bcd89b7592a2c56d117c1"
       },
-      "version": "0.2.2"
+      "version": "0.2.3"
     }
   },
   "line": "0.2",

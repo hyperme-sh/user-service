@@ -6,8 +6,8 @@ and successful main-image qualification at that revision.
 Before publication it checks the OpenAPI contract exported from the qualified OCI image against the most recent published stable
 OCI version on the same major line. An existing private request may add optional
 properties to a closed object schema used exclusively as a private request body.
-Existing request fields, public request schemas, and response schemas retain
-their exact comparison. The baseline manifest is verified against
+A string enum in that schema may also add values while retaining every existing
+value and constraint. Public request and response schemas retain exact comparison. The baseline manifest is verified against
 the OCI package inventory and the revision of its matching source tag. An existing stable version can only be retried
 with the same qualified image.
 
