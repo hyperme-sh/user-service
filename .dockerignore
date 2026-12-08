@@ -1,5 +1,8 @@
 *
 !scripts/
+!scripts/fetch-locked-ckzg.py
+!scripts/ckzg-build-requirements.txt
+!scripts/locked-wheel-packages.py
 !scripts/private-git-credential.py
 !core/
 !core/user-service/
