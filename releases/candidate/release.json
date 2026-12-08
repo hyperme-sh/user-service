@@ -3,8 +3,8 @@
     "user-service": {
       "artifact": {
         "kind": "package",
-        "sha256": "93c6d05c65bd165c17e31d4cf42295f6fc7854179d150be140c44df14f65452b",
-        "uri": "urn:sha256:93c6d05c65bd165c17e31d4cf42295f6fc7854179d150be140c44df14f65452b"
+        "sha256": "604942682bd274909ae5d9eace8837c15d10c8873a2ee6494f4ff63bba4593ff",
+        "uri": "urn:sha256:604942682bd274909ae5d9eace8837c15d10c8873a2ee6494f4ff63bba4593ff"
       },
       "version": "0.2.4"
     }
