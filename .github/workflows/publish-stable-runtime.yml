@@ -126,7 +126,7 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$VERSION" --jq .sha)" = "$tag_sha"
 
           export DOCKER_CONFIG
-          DOCKER_CONFIG=$(mktemp -d "$    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}_TEMP/owner-stable-registry.XXXXXX")
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/owner-stable-registry.XXXXXX")
           trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
           authfile="$DOCKER_CONFIG/config.json"
           printf '%s' "$GH_TOKEN" | skopeo login --authfile "$authfile" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
