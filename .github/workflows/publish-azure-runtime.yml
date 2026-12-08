@@ -20,24 +20,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  qualify:
     if: github.ref == 'refs/heads/main'
-    environment: user-azure-release
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 20
+    timeout-minutes: 15
     permissions:
       actions: read
       contents: read
       packages: read
-      id-token: write
+    outputs:
+      digest: ${{ steps.release.outputs.digest }}
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION_TAG: ${{ inputs.version }}
     steps:
-      - name: Scope the Azure CLI configuration to this job
-        shell: bash
-        run: printf 'AZURE_CONFIG_DIR=%s/user-release-azure\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
@@ -49,7 +45,26 @@ jobs:
           set -euo pipefail
           qualification=$(bash scripts/qualified-tag.sh "$VERSION_TAG")
           read -r revision qualified_tag digest <<<"$qualification"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: qualify
+    if: github.ref == 'refs/heads/main'
+    environment: user-azure-release
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION_TAG: ${{ inputs.version }}
+    steps:
+      - name: Scope the Azure CLI configuration to this job
+        shell: bash
+        run: printf 'AZURE_CONFIG_DIR=%s/user-release-azure\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Sign in to Azure with the environment's federated identity
         env:
@@ -69,11 +84,12 @@ jobs:
 
       - name: Copy the qualified image without rebuilding and verify the tag
         env:
-          DIGEST: ${{ steps.release.outputs.digest }}
+          DIGEST: ${{ needs.qualify.outputs.digest }}
           ACR_TENANT: ${{ vars.AZURE_TENANT_ID }}
         shell: bash
         run: |
           set -euo pipefail
+          [[ "$VERSION_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           registry=acrfybercg47
           server="$registry.azurecr.io"

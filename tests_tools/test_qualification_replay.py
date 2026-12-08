@@ -44,3 +44,17 @@ case "$2" in *stable_images*) echo "$ORIGINAL";; *) exec "{sys.executable}" "$@"
     result = subprocess.run(["bash", "scripts/qualified-tag.sh", "v1.2.3"], cwd=root, env=env,
                             capture_output=True, text=True, check=True)
     assert result.stdout.split() == [sha, f"test-{sha}", original]
+
+
+def test_publication_jobs_only_use_verified_qualification_outputs():
+    workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+    for filename in ("publish-azure-runtime.yml", "publish-stable-runtime.yml"):
+        qualify, publish = (workflows / filename).read_text().split("\n  publish:\n")
+        assert "scripts/qualified-tag.sh" in qualify
+        assert "id-token: write" not in qualify
+        assert "packages: write" not in qualify
+        assert "environment:" not in qualify
+        assert "needs: qualify" in publish
+        assert "needs.qualify.outputs.digest" in publish
+        assert "actions/checkout" not in publish
+        assert "scripts/" not in publish
