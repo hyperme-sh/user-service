@@ -8,7 +8,7 @@ COPY core/user-service/uv.lock ./
 COPY scripts/fetch-locked-ckzg.py scripts/ckzg-build-requirements.txt ./
 RUN uv venv /ckzg/tools \
     && uv pip sync --no-build --require-hashes --python /ckzg/tools/bin/python ckzg-build-requirements.txt \
-    && python fetch-locked-ckzg.py uv.lock \
+    && python fetch-locked-ckzg.py \
     && mkdir wheels \
     && chown 65532:65532 wheels
 USER 65532:65532
