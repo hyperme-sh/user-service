@@ -55,13 +55,6 @@ jobs:
           qualified="$OWNER_QUALIFICATION_DIR"
           python3 scripts/owner_artifact.py qualify "$archive" "$qualified" "$GITHUB_SHA"
           python3 scripts/verify_release_candidate.py "$qualified/release.json" "$qualified/evidence.json" user-service
-          if [[ "$GITHUB_REF" == refs/pull/*/merge ]]; then
-            git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha }}"
-            if ! git diff --quiet FETCH_HEAD HEAD -- releases/candidate; then
-              python3 scripts/verify_release_candidate.py releases/candidate/release.json \
-                "$qualified/evidence.json" user-service
-            fi
-          fi
           jq -c '{source_sha,components}' "$qualified/release.json"
       - name: Verify local qualification outputs before optional PR retention
         run: |

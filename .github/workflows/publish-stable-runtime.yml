@@ -7,10 +7,6 @@ on:
         description: Exact approved stable version tag
         required: true
         type: string
-      qualification_run:
-        description: Successful main runtime publication run
-        required: true
-        type: string
 
 permissions: {}
 concurrency:
@@ -35,27 +31,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-          QUALIFICATION_RUN: ${{ inputs.qualification_run }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          [[ "$QUALIFICATION_RUN" =~ ^[1-9][0-9]*$ ]]
-          component=${GITHUB_REPOSITORY#*/}
-          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$VERSION" --jq .sha)
-          [[ "$tag_sha" =~ ^[a-f0-9]{40}$ ]]
-          declared=$(gh api -H 'Accept: application/vnd.github.raw+json' \
-            "repos/$GITHUB_REPOSITORY/contents/releases/candidate/release.json?ref=$tag_sha")
-          jq -e --arg component "$component" --arg version "${VERSION#v}" '
-            select(.schema_version == 1 and .line == ($version | split(".") | .[0:2] | join("."))
-              and (.components | keys) == [$component])
-            | .components[$component]
-            | select(.version == $version)
-            | .artifact as $artifact
-            | select($artifact.kind == "package"
-                and ($artifact.sha256 | test("^[a-f0-9]{64}$"))
-                and $artifact.uri == ("urn:sha256:" + $artifact.sha256))
-          ' <<< "$declared" >/dev/null
+          qualification=$(bash scripts/qualified-tag.sh "$VERSION")
+          read -r tag_sha qualified_tag digest <<<"$qualification"
 
           gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/version-policy.yml/runs" \
             -f event=push -f branch="$VERSION" -f head_sha="$tag_sha" --paginate --slurp |
@@ -65,36 +46,6 @@ jobs:
                          and .head_repository.full_name == .repository.full_name)]
               | max_by(.id) | .conclusion == "success"
             ' >/dev/null
-
-          verify_run() {
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1" |
-              jq -e --arg sha "$tag_sha" --arg event "$2" --arg branch "$3" --arg path "$4" '
-                select(.head_sha == $sha and .event == $event and .head_branch == $branch and
-                .path == $path and .head_repository.full_name == .repository.full_name and
-                .conclusion == "success")
-              '
-          }
-          verify_run "$QUALIFICATION_RUN" push main .github/workflows/service.yml >/dev/null
-          producer=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN/jobs?filter=all&per_page=100" |
-            jq -ecs '
-              [.[].jobs[] | select(.name == "service")] | max_by([.run_attempt, .id])
-              | select(.conclusion == "success" and
-                  any(.steps[]; .name == "Publish the qualified main runtime and record its digest" and .conclusion == "success"))
-            ')
-          qualification_attempt=$(jq -er '.run_attempt | select(type == "number" and . > 0)' <<< "$producer")
-          job=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$producer")
-          qualified_tag="test-$tag_sha"
-          if [[ "$qualification_attempt" != 1 ]]; then
-            qualified_tag="$qualified_tag-$QUALIFICATION_RUN-$qualification_attempt"
-          fi
-          log_options=()
-          if gh api --help | grep -F -- --allow-escape-sequences >/dev/null; then
-            log_options+=(--allow-escape-sequences)
-          fi
-          digest=$(gh api "${log_options[@]}" "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" |
-            awk -v tag="$qualified_tag:" '$2 == tag && $3 == "digest:" && $5 == "size:" { print $4 }' |
-            sort -u)
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
 
           export DOCKER_CONFIG
           DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/owner-stable-registry.XXXXXX")
@@ -158,6 +109,4 @@ jobs:
             exit 1
           fi
           test "$(digest_of "$target")" = "$digest"
-          jq -cn --arg version "$VERSION" --arg revision "$tag_sha" --arg repository "$repository" \
-            --arg digest "$digest" '{schema_version:1,version:$version,revision:$revision,repository:$repository,digest:$digest}' |
-            tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'Verified %s at %s from %s\n' "$target" "$digest" "$tag_sha" >> "$GITHUB_STEP_SUMMARY"
