@@ -20,6 +20,13 @@ The public API is mounted at `/api/v1`:
 | Account closure requests | `/me/account-closure-request`, `/operator/account-closure-requests` | The signed-in person or an operator |
 | Lifecycle reader | `/internal/account-lifecycle/check`, `/permit`, `/scope`, `/grant-scope`, `/financial-scope`, `/denials` | Control-plane guards, with `X-Account-Lifecycle-Token` |
 
+ACL checks a pending network recovery cancel through `POST /api/v1/authority/check`.
+It forwards the caller's bearer token and sends `action: "network.recovery.cancel"`,
+a `request_id`, and the `network` and `cancel_subject` from the verified signed
+cancel. User compares the signed subject to the authenticated subject and reads
+the current network-admin assignment, network status, and identity status.
+ACL admits the cancel only when User returns `allowed: true` for this request.
+
 Creating a user publishes `user.created.v1`. Adding or removing a group member publishes `group.member.added.v1` or `group.member.removed.v1`. The process also consumes `payment.succeeded.v1` on the Postgres event table (or Azure Service Bus when `AZURE_SERVICE_BUS_CONNECTION_STRING` is set), in consumer group `user-service-controlplane-events`. A succeeded Stripe invoice can attach the tenant's paid plan. A USDC payment does not: those payments settle Hypermesh leases and marketplace listings.
 
 Operator bans are rows in `operator_bans`, scoped to the tenant. `operator-ban-store` exposes only booleans: async `active_ban` for users, groups, and devices, and `subject_banned_sync` for one subject on a connection the caller already holds. The package does not commit, change roles, migrate, or write bans. Database errors propagate so the caller can reject the request.
