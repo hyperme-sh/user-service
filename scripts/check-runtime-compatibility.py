@@ -36,8 +36,30 @@ def aliased(target, uses, references):
     )
 
 
+def normalize_private_string_enum(previous, candidate):
+    """Restore the baseline enum for comparison when the request accepts extra strings."""
+    if not isinstance(previous, dict) or not isinstance(candidate, dict):
+        return
+    old_enum, new_enum = previous, candidate
+    old_alternatives, new_alternatives = previous.get('anyOf'), candidate.get('anyOf')
+    if (isinstance(old_alternatives, list) and isinstance(new_alternatives, list)
+            and len(old_alternatives) == len(new_alternatives) == 2
+            and old_alternatives[1] == new_alternatives[1] == {'type': 'null'}):
+        old_enum, new_enum = old_alternatives[0], new_alternatives[0]
+    if (not isinstance(old_enum, dict) or not isinstance(new_enum, dict)
+            or old_enum.keys() != new_enum.keys() or old_enum.keys() != {'type', 'enum'}
+            or old_enum['type'] != 'string' or new_enum['type'] != 'string'):
+        return
+    old_values, new_values = old_enum['enum'], new_enum['enum']
+    if (isinstance(old_values, list) and isinstance(new_values, list) and old_values
+            and all(isinstance(value, str) for value in (*old_values, *new_values))
+            and len(set(old_values)) == len(old_values) and len(set(new_values)) == len(new_values)
+            and set(old_values) < set(new_values)):
+        new_enum['enum'] = old_values
+
+
 def compatible_openapi(old, new):
-    """Allow additive operations and optional private request properties.
+    """Allow additive operations and strictly wider private request inputs.
 
     Existing operations, properties, required fields, auth and servers must
     remain equal. Response and public request schemas keep exact comparison.
@@ -98,6 +120,8 @@ def compatible_openapi(old, new):
             introduced = candidate['properties'].keys() - previous['properties'].keys()
             for name in introduced - set(candidate.get('required', [])):
                 del candidate['properties'][name]
+            for name in previous['properties'].keys() & candidate['properties'].keys():
+                normalize_private_string_enum(previous['properties'][name], candidate['properties'][name])
         if not equal_json(previous, candidate):
             return False
     # Add only disjoint paths and new named schemas. Changes to existing path

@@ -85,6 +85,45 @@ class OpenAPICompatibility(unittest.TestCase):
             with self.subTest(candidate=candidate), self.assertRaisesRegex(ValueError, "existing OpenAPI"):
                 policy.compare(deepcopy(self.before), candidate, patch=True)
 
+    def add_nullable_request_enum(self):
+        field = {
+            "anyOf": [
+                {"type": "string", "enum": ["contacts", "squad-roster"]},
+                {"type": "null"},
+            ],
+            "default": None,
+        }
+        self.before["components"]["schemas"]["Query"]["properties"]["deployment_operation"] = deepcopy(field)
+        self.query["properties"]["deployment_operation"] = field
+        return field["anyOf"][0]["enum"]
+
+    def test_nullable_private_request_enum_accepts_another_string(self):
+        self.add_nullable_request_enum().append("s3rch-site")
+        policy.compare(self.before, self.after, patch=True)
+
+    def test_private_request_enum_rejects_replacement(self):
+        values = self.add_nullable_request_enum()
+        values[0] = "s3rch-site"
+        with self.assertRaisesRegex(ValueError, "existing OpenAPI"):
+            policy.compare(self.before, self.after, patch=True)
+
+    def test_private_request_enum_expansion_does_not_allow_a_new_constraint(self):
+        self.add_nullable_request_enum().append("s3rch-site")
+        self.query["properties"]["deployment_operation"]["anyOf"][0]["maxLength"] = 8
+        with self.assertRaisesRegex(ValueError, "existing OpenAPI"):
+            policy.compare(self.before, self.after, patch=True)
+
+    def test_shared_response_enum_still_requires_an_exact_match(self):
+        self.add_nullable_request_enum().append("s3rch-site")
+        response = {
+            "description": "Accepted",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Query"}}},
+        }
+        for document in (self.before, self.after):
+            document["paths"][self.path]["post"]["responses"]["200"] = deepcopy(response)
+        with self.assertRaisesRegex(ValueError, "existing OpenAPI"):
+            policy.compare(self.before, self.after, patch=True)
+
     def test_constraining_a_property_in_an_open_schema_is_refused(self):
         self.before["components"]["schemas"]["Query"]["additionalProperties"] = True
         self.query["additionalProperties"] = True
