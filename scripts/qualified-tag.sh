@@ -10,37 +10,45 @@ gh api -H 'Accept: application/vnd.github.raw+json' \
   python3 -c 'import sys, tomllib
 if tomllib.load(sys.stdin.buffer)["project"]["version"] != sys.argv[1]:
     sys.exit("Stable tag differs from the User package version")' "${VERSION#v}"
-QUALIFICATION_RUN=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/service.yml/runs" \
-  -f event=push -f branch=main -f head_sha="$tag_sha" -f status=success --jq '.workflow_runs[0].id')
-[[ "$QUALIFICATION_RUN" =~ ^[1-9][0-9]*$ ]]
-verify_run() {
-  gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1" |
-    jq -e --arg sha "$tag_sha" --arg event "$2" --arg branch "$3" --arg path "$4" '
-      select(.head_sha == $sha and .event == $event and .head_branch == $branch and
-      .path == $path and .head_repository.full_name == .repository.full_name and
-      .conclusion == "success")
-    '
-}
-verify_run "$QUALIFICATION_RUN" push main .github/workflows/service.yml >/dev/null
-producer=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN/jobs?filter=all&per_page=100" |
-  jq -ecs '
-    [.[].jobs[] | select(.name == "service")] | max_by([.run_attempt, .id])
-    | select(.conclusion == "success" and
-        any(.steps[]; .name == "Publish the qualified main runtime and record its digest" and .conclusion == "success"))
-  ')
-qualification_attempt=$(jq -er '.run_attempt | select(type == "number" and . > 0)' <<< "$producer")
-job=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$producer")
-qualified_tag="test-$tag_sha"
-if [[ "$qualification_attempt" != 1 ]]; then
-  qualified_tag="$qualified_tag-$QUALIFICATION_RUN-$qualification_attempt"
-fi
+# A qualification rerun may build different bytes for the same source. Only the
+# attempt that actually published the stable image may authorize a retry.
+published=$(PYTHONPATH=scripts python3 -c 'import os, sys
+from runtime_baseline import stable_images
+print(stable_images(os.environ["GITHUB_REPOSITORY"]).get(sys.argv[1], ""))' "$VERSION")
 log_options=()
 if gh api --help | grep -F -- --allow-escape-sequences >/dev/null; then
   log_options+=(--allow-escape-sequences)
 fi
-digest=$(gh api "${log_options[@]}" "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" |
-  awk -v tag="$qualified_tag:" '$2 == tag && $3 == "digest:" && $5 == "size:" { print $4 }' |
-  sort -u)
-[[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/service.yml/runs" \
+  -f event=push -f branch=main -f head_sha="$tag_sha" --paginate --slurp |
+  jq -r --arg sha "$tag_sha" --arg repo "$GITHUB_REPOSITORY" '
+    [.[].workflow_runs[] | select(.head_sha == $sha and .event == "push" and .head_branch == "main" and
+      .path == ".github/workflows/service.yml" and .head_repository.full_name == $repo and .repository.full_name == $repo)]
+    | sort_by(.id) | reverse | .[].id')
+for QUALIFICATION_RUN in $runs; do
+  producers=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN/jobs?filter=all&per_page=100" |
+    jq -rs '
+      [.[].jobs[] | select(.name == "service") | select(.conclusion == "success" and
+        any(.steps[]; .name == "Publish the qualified main runtime and record its digest" and .conclusion == "success"))] |
+      sort_by([.run_attempt,.id]) | reverse | .[] | [.run_attempt,.id] | @tsv')
+  while IFS=$'\t' read -r qualification_attempt job; do
+    [[ -n "$job" ]] || continue
+    attempt_status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN/attempts/$qualification_attempt" --jq .conclusion)
+    [[ "$attempt_status" == success ]] || continue
+    qualified_tag="test-$tag_sha"
+    if [[ "$qualification_attempt" != 1 ]]; then
+      qualified_tag="$qualified_tag-$QUALIFICATION_RUN-$qualification_attempt"
+    fi
+    digest=$(gh api "${log_options[@]}" "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" |
+      awk -v tag="$qualified_tag:" '$2 == tag && $3 == "digest:" && $5 == "size:" { print $4 }' |
+      sort -u)
+    [[ -n "$digest" ]] || continue
+    [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+    [[ -z "$published" || "$published" == "$digest" ]] || continue
 
-printf '%s %s %s\n' "$tag_sha" "$qualified_tag" "$digest"
+    printf '%s %s %s\n' "$tag_sha" "$qualified_tag" "$digest"
+    exit 0
+  done <<<"$producers"
+done
+echo "No successful qualification matches the stable version $VERSION" >&2
+exit 1

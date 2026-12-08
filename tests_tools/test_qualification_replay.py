@@ -1,0 +1,46 @@
+"""Exercise stable tag retries against synthetic GitHub qualification attempts."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def test_rerun_cannot_replace_the_published_stable_image(tmp_path):
+    sha = "1" * 40
+    original = "sha256:" + "a" * 64
+    replacement = "sha256:" + "b" * 64
+    repository = "hyperme-sh/user-service"
+    run = {"head_sha": sha, "event": "push", "head_branch": "main", "path": ".github/workflows/service.yml",
+           "id": 10, "head_repository": {"full_name": repository}, "repository": {"full_name": repository}}
+    steps = [{"name": name, "conclusion": "success"} for name in ["Publish the qualified main runtime and record its digest"]]
+    jobs = [{"name": "service", "id": attempt, "run_attempt": attempt, "conclusion": "success", "steps": steps}
+            for attempt in (1, 2)]
+    gh = tmp_path / "gh"
+    gh.write_text("""#!/bin/sh
+case "$*" in
+  *commits/refs/tags/v1.2.3*) echo "$SHA" ;;
+  *contents/*pyproject.toml*) printf '[project]\\nversion="1.2.3"\\n' ;;
+  *workflows/service.yml/runs*) echo "$RUNS" ;;
+  *jobs?filter=all*) echo "$JOBS" ;;
+  *attempts/*) echo success ;;
+  *jobs/1/logs*) printf 'time test-%s: digest: %s size: 12\\n' "$SHA" "$ORIGINAL" ;;
+  *jobs/2/logs*) printf 'time test-%s-10-2: digest: %s size: 12\\n' "$SHA" "$REPLACEMENT" ;;
+  *--help*) echo help ;;
+  *) exit 2 ;;
+esac
+""")
+    gh.chmod(0o700)
+    python = tmp_path / "python3"
+    python.write_text(f"""#!/bin/sh
+case "$2" in *stable_images*) echo "$ORIGINAL";; *) exec "{sys.executable}" "$@";; esac
+""")
+    python.chmod(0o700)
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+           "GITHUB_REPOSITORY": repository, "SHA": sha, "ORIGINAL": original, "REPLACEMENT": replacement,
+           "RUNS": json.dumps([{"workflow_runs": [run]}]), "JOBS": json.dumps({"jobs": jobs}),
+           "WHEEL_SHA": "c" * 64}
+    result = subprocess.run(["bash", "scripts/qualified-tag.sh", "v1.2.3"], cwd=root, env=env,
+                            capture_output=True, text=True, check=True)
+    assert result.stdout.split() == [sha, f"test-{sha}", original]
