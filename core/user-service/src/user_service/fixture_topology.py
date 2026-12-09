@@ -27,11 +27,41 @@ def startup_nightly_tenant(serving):
     }
 
 
+def portal_flags_addition(before):
+    tenants = {tenant["key"]: tenant for tenant in before["tenants"]}
+    if (set(tenants) not in ({"active", "isolation", "s3rch"},
+                             {"active", "isolation", "s3rch", "startup-nightly"})
+            or len(tenants) != len(before["tenants"]) or tenants["s3rch"] != ADDITION
+            or tenants["active"]["id"] != "8f8e8d8c-7b6a-4a59-8c3d-2e1f0a9b8c7d"
+            or tenants["active"]["network"] != "hyperme.sh" or tenants["active"]["active"] is not True
+            or tenants["isolation"]["active"] is not False):
+        raise ValueError("Established Portal Flags TEST topology required")
+    key = "portal-flags-isolation"
+    org_key = key + "-org"
+    tenant = uuid.uuid5(uuid.UUID(tenants["active"]["id"]), key)
+    addition = dict(key=key, id=str(tenant), network="hyperme.sh",
+                    name="Portal Flags Isolation TEST", active=True)
+    organization = dict(key=org_key, id=str(uuid.uuid5(tenant, org_key)), tenant=key,
+                        legal_name="Portal Flags Isolation TEST organization")
+    return addition, organization
+
+
 def plan(previous, desired):
     before, after = json.loads(previous), json.loads(desired)
     if (before.get("schema_version") != 1 or before.get("environment") != "test"
-            or before.get("generation") != "test-reset-v1"
-            or {k: v for k, v in before.items() if k != "tenants"} != {k: v for k, v in after.items() if k != "tenants"}):
+            or before.get("generation") != "test-reset-v1"):
+        raise ValueError("Only a declared additive TEST topology is supported")
+    if any(row["key"] == "portal-flags-isolation" for row in after["tenants"]):
+        addition, organization = portal_flags_addition(before)
+        expected = before | {"tenants": [*before["tenants"], addition],
+                             "organizations": [*before["organizations"], organization]}
+        if "main_organizations" in before:
+            expected["main_organizations"] = before["main_organizations"] | {addition["key"]: organization["key"]}
+        if after != expected:
+            raise ValueError("Only the exact empty Portal Flags scope is allowed")
+        return {"generation": before["generation"], "predecessor_sha256": sha(previous),
+                "successor_sha256": sha(desired), "addition": addition, "organization": organization}
+    if {k: v for k, v in before.items() if k != "tenants"} != {k: v for k, v in after.items() if k != "tenants"}:
         raise ValueError("Only a declared additive TEST topology is supported")
     tenants = {tenant["key"]: tenant for tenant in before["tenants"]}
     if len(tenants) == len(before["tenants"]) == 2 and set(tenants) == {"active", "isolation"}:
@@ -65,6 +95,13 @@ def topology(db, manifest):
         rows = db.execute(text("SELECT tenant_id::text,network_id FROM authority_tenants FOR SHARE")).all()
         if rows != [(tenant["id"],tenant["network"])]:
             raise ValueError("Live tenant network binding differs")
+        if tenant["key"] == "portal-flags-isolation":
+            expected_orgs = [(org["id"], org["legal_name"]) for org in manifest["organizations"]
+                             if org["tenant"] == tenant["key"]]
+            rows = db.execute(text("SELECT id::text,legal_name FROM organizations WHERE tenant_id=:id FOR SHARE"),
+                              {"id": uuid.UUID(tenant["id"])}).all()
+            if rows != expected_orgs:
+                raise ValueError("Live Portal Flags organization differs")
 
 
 def protected(db, manifest):
@@ -83,12 +120,15 @@ def protected(db, manifest):
     return sha(json.dumps(sorted(values),separators=(",",":")).encode())
 
 
-def inserted_metadata(db, tenant):
+def inserted_metadata(db, tenant, *, organization=None):
     """All columns, including defaults/timestamps; rollback cannot erase edits."""
     scope(db, tenant)
     result = {}
     for table, key in (("tenants", "id"), ("authority_tenants", "tenant_id"),
-                       ("roles", "tenant_id"), ("groups", "tenant_id"), ("service_tenants", "tenant_id")):
+                       ("roles", "tenant_id"), ("groups", "tenant_id"), ("service_tenants", "tenant_id"),
+                       ("organizations", "tenant_id")):
+        if table == "organizations" and organization is None:
+            continue
         rows = db.execute(text(f"SELECT row_to_json(t)::text FROM {table} t WHERE {key}=:id"),
                           {"id": tenant}).scalars().all()
         result[table] = sorted((json.loads(row) for row in rows), key=lambda row: json.dumps(row, sort_keys=True))
@@ -98,6 +138,7 @@ def inserted_metadata(db, tenant):
 def transition(engine, previous, desired, *, operation_id, source_sha, action="apply"):
     proposal = plan(previous, desired)
     tenant = uuid.UUID(proposal["addition"]["id"])
+    organization = proposal.get("organization")
     operation_id = str(uuid.UUID(operation_id))
     if re.fullmatch("[a-f0-9]{40}", source_sha) is None or action not in ("apply", "rollback"):
         raise ValueError("Exact owner source and supported action required")
@@ -143,12 +184,16 @@ def transition(engine, previous, desired, *, operation_id, source_sha, action="a
             if db.scalar(text("SELECT EXISTS(SELECT 1 FROM service_tenants WHERE tenant_id=:id)"),{"id":tenant}):
                 raise ValueError("Undeclared tenant already has owner state")
             _install(db, proposal["generation"], sha(previous), sha(desired), tenant, addition=proposal["addition"])
+            if organization:
+                scope(db, tenant)
+                db.execute(text("INSERT INTO organizations(id,tenant_id,legal_name) VALUES(:id,:tenant,:name)"),
+                           {"id": uuid.UUID(organization["id"]), "tenant": tenant, "name": organization["legal_name"]})
             topology(db, after)
             if protected(db, before) != fingerprint:
                 raise ValueError("Existing identities or grants changed")
             receipt = {**proposal,"operation_id":operation_id,"source_sha":source_sha,
                        "predecessor_source_sha":generation["source_sha"],"subjects_sha256":generation["subjects_sha256"],
-                       "protected_sha256":fingerprint,"inserted_metadata_sha256":inserted_metadata(db, tenant),"state":"applied","runtime_accepted":False}
+                       "protected_sha256":fingerprint,"inserted_metadata_sha256":inserted_metadata(db, tenant, organization=organization),"state":"applied","runtime_accepted":False}
             db.execute(text("INSERT INTO authority_fixture_transitions VALUES(:id,:before,:after,:source,'applied',CAST(:receipt AS jsonb))"),
                        {"id":operation_id,"before":sha(previous),"after":sha(desired),"source":source_sha,"receipt":json.dumps(receipt)})
             target_sha, target_source = sha(desired), generation["source_sha"]
@@ -168,11 +213,17 @@ def transition(engine, previous, desired, *, operation_id, source_sha, action="a
             for table in tables:
                 db.execute(text(f"LOCK TABLE {quote(table)} IN SHARE ROW EXCLUSIVE MODE"))
             for table in tables:
-                if table in ("tenants", "authority_tenants", "roles", "groups", "service_tenants"):continue
+                if table in ("tenants", "authority_tenants", "roles", "groups", "service_tenants"):
+                    continue
+                if table == "organizations" and organization:
+                    continue
                 if db.scalar(text(f"SELECT EXISTS(SELECT 1 FROM {quote(table)} WHERE tenant_id=:id)"),{"id":tenant}):
                     raise ValueError("New tenant is in use; rollback refused: "+table)
-            if inserted_metadata(db, tenant) != journal["receipt"].get("inserted_metadata_sha256"):
+            if inserted_metadata(db, tenant, organization=organization) != journal["receipt"].get("inserted_metadata_sha256"):
                 raise ValueError("New tenant metadata changed; rollback refused")
+            if organization:
+                db.execute(text("DELETE FROM organizations WHERE tenant_id=:tenant AND id=:id"),
+                           {"tenant": tenant, "id": uuid.UUID(organization["id"])})
             db.execute(text("DELETE FROM groups WHERE tenant_id=:id"),{"id":tenant})
             db.execute(text("DELETE FROM roles WHERE tenant_id=:id"),{"id":tenant})
             db.execute(text("DELETE FROM authority_tenants WHERE tenant_id=:id"),{"id":tenant})

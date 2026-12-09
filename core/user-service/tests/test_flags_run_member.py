@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+import json
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -73,3 +74,21 @@ def test_scopes_write_to_ordinary_membership_and_exact_run_profiles(monkeypatch,
         assert install.call_count == 2
         assert len(writes) == 1
         assert "'member',false,true" in writes[0][0]
+
+
+def test_portal_scope_plan_only_adds_the_empty_tenant_and_organization():
+    from user_service import fixture_topology as topology
+    before = dict(schema_version=1, environment="test", generation="test-reset-v1",
+                  tenants=[dict(key="active", id=str(member.TENANT), network=member.NETWORK, active=True),
+                           dict(key="isolation", active=False), topology.ADDITION],
+                  organizations=[], accounts=[])
+    tenant, organization = topology.portal_flags_addition(before)
+    after = before | dict(tenants=[*before["tenants"], tenant], organizations=[organization])
+    encode = lambda value: json.dumps(value).encode()
+    plan = topology.plan(encode(before), encode(after))
+    assert plan["addition"]["id"] == str(member.ISOLATION_TENANT)
+    assert plan["organization"]["id"] == str(member.ISOLATION_ORGANIZATION)
+    with pytest.raises(ValueError):
+        topology.plan(encode(before), encode(after | {"accounts": [{"key": "seeded"}]}))
+    with pytest.raises(ValueError):
+        topology.plan(encode(before), encode(after | {"organizations": []}))
