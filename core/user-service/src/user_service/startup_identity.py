@@ -1,5 +1,7 @@
 """Scoped person and organization reconciliation; callers own the transaction."""
+import hashlib
 import json
+import re
 import uuid
 from sqlalchemy import text
 from user_service._startup_contract import validate, fingerprint, InvalidBinding
@@ -69,28 +71,33 @@ async def one(db, sql, parameters):
     return (await db.execute(text(sql), parameters)).mappings().one_or_none()
 
 
-def config_with_stored_sea(config, binding):
-    """Return the configured envelope carrying the stored SEA public key."""
-    config = validate(config)
-    stored_sea = binding['sea_public_key']
-    if stored_sea == config['binding']['sea_public_key']:
-        return config
-    from user_service._startup_contract import binding_fingerprint
-    previous = json.loads(json.dumps(config))
-    previous['binding']['sea_public_key'] = stored_sea
-    previous['binding_sha256'] = binding_fingerprint(previous['binding'])
-    return validate(previous)
-
-
 def stored_mapping_matches(config, binding):
-    """Accept the stored owner mapping when only the configured SEA key differs."""
-    stored = binding['mapping_sha256']
-    if stored == fingerprint(config):
+    """Compare the current mapping or the exact stored envelope before a key refresh."""
+    current = validate(config)
+    stored_digest = binding['mapping_sha256']
+    if stored_digest == fingerprint(current):
         return True
     try:
-        return stored == fingerprint(config_with_stored_sea(config, binding))
+        stored_key = binding['sea_public_key']
+        if isinstance(stored_key, str) and re.fullmatch(
+            r'[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]\.[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]', stored_key
+        ):
+            # Reproduce the old persisted digests from the validated, normalized envelope.
+            # This string is only hash input. It cannot authorize a signature or a new mapping.
+            current['binding']['sea_public_key'] = stored_key
+            current['binding_sha256'] = historical_digest(current['binding'])
+            return stored_digest == historical_digest(current)
+        from user_service._startup_contract import binding_fingerprint
+        current['binding']['sea_public_key'] = stored_key
+        current['binding_sha256'] = binding_fingerprint(current['binding'])
+        return stored_digest == fingerprint(current)
     except (InvalidBinding, KeyError, TypeError):
         return False
+
+
+def historical_digest(document):
+    canonical = json.dumps(document, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n'
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 async def refresh_stored_sea(db, config, binding):

@@ -162,7 +162,7 @@ class ScopeConfigurationTests(unittest.IsolatedAsyncioTestCase):
 class StoredSeaRefreshTests(unittest.TestCase):
     """A stored owner row whose only difference is the configured SEA key is accepted."""
 
-    OTHER_SEA = 'XBHZ6mjG49urRaQPrKHjyZ6OAsXmhicGp-B1UuezcDA.AAWL2MLqQ0K0qCkdHGfKFlo9HMgBh7vUqn9uuvci0sg'
+    OTHER_SEA = 'CNmZBXuj0tlpJgBFxVuX8IkCWVmm9DTWUdIH0Z-5bp5P4Ohuvg5k-FuWqcdSld9h.joDx-lsbPO23v-jf_W26dLJ12HW8bMQ-kE5QXyVqtCVf_UPpTTniLWFQHnAKlA6A'
 
     def setUp(self):
         from user_service._startup_contract import binding_fingerprint
@@ -193,6 +193,16 @@ class StoredSeaRefreshTests(unittest.TestCase):
         self.assertNotEqual(fingerprint(config), self.stored['mapping_sha256'])
         self.assertTrue(stored_mapping_matches(config, self.stored))
         self.assertEqual(person_plan(config, self.stored, [self.person]), self.person)
+
+    def test_reconcile_historical_digest_only_for_the_same_owner(self):
+        stored = dict(self.stored, sea_public_key='axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY.T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU',
+                      mapping_sha256='312a4d54b511a1af403ad9fa65eb66819d1b3b725e5917830be346e54c05f206')
+        self.assertEqual(person_plan(self.config, stored, [self.person]), self.person)
+        changed = self.reconfigured(lambda c: c['owner']['profile'].update(email='other@example.invalid'))
+        with self.assertRaisesRegex(StartupConflict, 'Configured startup mapping differs'):
+            person_plan(changed, stored, [self.person])
+        with self.assertRaises(ValueError):
+            self.binding_fingerprint(dict(self.config['binding'], sea_public_key=stored['sea_public_key']))
 
     def test_same_envelope_rerun_is_unchanged(self):
         from user_service.startup_identity import stored_mapping_matches
