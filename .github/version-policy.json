@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "versions": {
-    "core/user-service/contracts/pyproject.toml": "0.2.5",
-    "core/user-service/pyproject.toml": "0.2.5"
+    "core/user-service/contracts/pyproject.toml": "0.2.6",
+    "core/user-service/pyproject.toml": "0.2.6"
   },
   "restorations": [
     {
@@ -32,7 +32,7 @@
     "aiuditor-service": "0.1.0",
     "controlplane-events": "0.1.2",
     "operator-ban-store": "0.1.2",
-    "user-service": "0.2.5",
+    "user-service": "0.2.6",
     "host-binding-store": "0.1.0",
     "hypermesh-service": "0.2.0",
     "acl-service": "0.1.0",

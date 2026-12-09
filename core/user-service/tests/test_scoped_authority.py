@@ -350,6 +350,52 @@ async def test_http_current_subject_scope_and_tenant_binding(authority, authorit
     assert forged.status_code == 422
 
 
+async def test_recovery_cancel_checks_signed_subject_and_current_network_admin(authority, authority_http):
+    network = "hyperme.sh"
+    actor = "network-admin"
+    token_headers = headers(authority, actor)
+    path = "/api/v1/authority/check"
+    body = dict(
+        request_id=str(uuid.uuid4()),
+        action="network.recovery.cancel",
+        network=network,
+        cancel_subject=actor,
+    )
+
+    accepted = await authority_http.post(path, headers=token_headers, json=body)
+    assert accepted.status_code == 200
+    assert accepted.headers["cache-control"] == "no-store"
+    assert accepted.json()["allowed"] is True
+    assert accepted.json()["subject"] == actor
+
+    for signed_subject, requester, target in [
+        ("member", "member", network),
+        (actor, "member", network),
+        ("member", actor, network),
+        (actor, actor, "s3r.ch"),
+    ]:
+        denied = await authority_http.post(
+            path,
+            headers=headers(authority, requester),
+            json={**body, "cancel_subject": signed_subject, "network": target},
+        )
+        assert denied.status_code == 200
+        assert denied.json()["allowed"] is False
+
+    for invalid in [{"cancel_subject": None}, {"tenant_id": str(authority.tenant)}, {"action": "network.admin"}]:
+        invalid_response = await authority_http.post(path, headers=token_headers, json={**body, **invalid})
+        assert invalid_response.status_code == 422
+
+    async with authority.maker() as db, db.begin(), scope(db, network=network):
+        await db.execute(
+            text("UPDATE authority_network_admins SET enabled=false WHERE network_id=:network"),
+            {"network": network},
+        )
+    revoked = await authority_http.post(path, headers=token_headers, json=body)
+    assert revoked.status_code == 200
+    assert revoked.json()["allowed"] is False
+
+
 async def test_http_org_member_crud_does_not_grant_tenant_or_network_authority(
     authority, authority_http
 ):

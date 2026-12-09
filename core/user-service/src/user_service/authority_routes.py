@@ -83,6 +83,7 @@ class Check(BaseModel):
     request_id: uuid.UUID
     action: Literal[
         "network.admin",
+        "network.recovery.cancel",
         "tenant.admin",
         "approval.resolve",
         "organization.read",
@@ -93,9 +94,15 @@ class Check(BaseModel):
     tenant_id: uuid.UUID | None = None
     organization_id: uuid.UUID | None = None
 
+    cancel_subject: str | None = Field(
+        default=None, min_length=1, max_length=512, exclude_if=lambda value: value is None
+    )
+
     @model_validator(mode="after")
     def target(self):
-        if self.action == "network.admin":
+        if (self.action == "network.recovery.cancel") != (self.cancel_subject is not None):
+            raise ValueError("Only a recovery cancel requires the signed cancel subject")
+        if self.action in ("network.admin", "network.recovery.cancel"):
             if (
                 not self.network
                 or self.tenant_id is not None
@@ -139,10 +146,11 @@ async def check_authority(
         "X-Tenant-ID"
     ] != str(me.tenant_id):
         raise HTTPException(403, "Tenant cross-check differs")
-    result = await allowed(
+    subject_matches = body.cancel_subject is None or body.cancel_subject == me.sub
+    result = subject_matches and await allowed(
         session,
         subject=me.sub,
-        action=body.action,
+        action="network.admin" if body.action == "network.recovery.cancel" else body.action,
         tenant=body.tenant_id,
         organization=body.organization_id,
         network=body.network,
