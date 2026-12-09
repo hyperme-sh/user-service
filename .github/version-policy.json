@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "versions": {
-    "core/user-service/contracts/pyproject.toml": "0.2.7",
+    "core/user-service/contracts/pyproject.toml": "0.2.6",
     "core/user-service/pyproject.toml": "0.2.7"
   },
   "restorations": [
