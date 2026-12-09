@@ -30,6 +30,30 @@ PORTAL_TEST_TENANT=uuid.UUID('8f8e8d8c-7b6a-4a59-8c3d-2e1f0a9b8c7d')
 PORTAL_TEST_NETWORK_OWNER='4d2bcb10-9115-5ffc-8c73-f4c6c5ac410b'
 S3RCH_TEST_NETWORK_OWNER='5d47f239-d9ba-5784-a722-205fa9766d89'
 
+PORTAL_FLAGS_TENANT = uuid.uuid5(PORTAL_TEST_TENANT, 'portal-flags-isolation')
+PORTAL_FLAGS_WORKLOAD = str(uuid.uuid5(PORTAL_FLAGS_TENANT, 'portal-flags-credential-owner'))
+PORTAL_FLAGS_SCOPES = (
+    {'storage:experiments:portal:cache:read'},
+    {'storage:experiments:portal:outbox:read', 'storage:experiments:portal:outbox:write'},
+)
+
+
+def portal_flags_workload_allowed(body):
+    return (
+        os.environ.get('USER_TEST_PORTAL_FLAGS_KEY_AUTHORITY') == '1'
+        and body.generation == 'test-reset-v1'
+        and body.tenant_id == PORTAL_FLAGS_TENANT
+        and body.subject == PORTAL_FLAGS_WORKLOAD
+        and body.network_id == 'hyperme.sh'
+        and body.scope_kind == 'network'
+        and body.organization_id is None
+        and body.operation in ('mint', 'manage', 'use')
+        and body.purpose == 'service'
+        and body.deployment_operation is None
+        and len(body.scopes) == len(set(body.scopes))
+        and set(body.scopes) in PORTAL_FLAGS_SCOPES
+    )
+
 
 class Query(BaseModel):
     model_config=ConfigDict(extra='forbid')
@@ -106,6 +130,8 @@ async def lookup(body: Query,request: Request,response: Response):
             elif body.purpose=='renter':
                 decision=await allowed(session,action='lease.purchase',**target)
             else:decision=admin
+        elif valid and body.subject == PORTAL_FLAGS_WORKLOAD:
+            decision = portal_flags_workload_allowed(body)
         elif valid and body.scope_kind=='network':
             admin=(await actor_active(session,body.tenant_id,body.subject)
                    and await allowed(session,subject=body.subject,action='network.admin',network=body.network_id))

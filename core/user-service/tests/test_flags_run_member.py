@@ -92,3 +92,18 @@ def test_portal_scope_plan_only_adds_the_empty_tenant_and_organization():
         topology.plan(encode(before), encode(after | {"accounts": [{"key": "seeded"}]}))
     with pytest.raises(ValueError):
         topology.plan(encode(before), encode(after | {"organizations": []}))
+
+
+def test_portal_flags_workload_authority_is_exact_and_test_only(monkeypatch):
+    from user_service import key_authority as keys
+    body = keys.Query(request_id=uuid4(), subject=keys.PORTAL_FLAGS_WORKLOAD, tenant_id=keys.PORTAL_FLAGS_TENANT,
+                      network_id="hyperme.sh", scope_kind="network", generation="test-reset-v1",
+                      manifest_sha256="a"*64, operation="mint", purpose="service",
+                      scopes=["storage:experiments:portal:cache:read"])
+    assert not keys.portal_flags_workload_allowed(body)
+    monkeypatch.setenv("USER_TEST_PORTAL_FLAGS_KEY_AUTHORITY", "1")
+    assert keys.portal_flags_workload_allowed(body)
+    for change in ({"subject": str(uuid4())}, {"tenant_id": keys.PORTAL_TEST_TENANT},
+                   {"scopes": [*body.scopes, "storage:records:read"]}, {"operation": "read"},
+                   {"generation": "production-v1"}, {"purpose": "renter"}):
+        assert not keys.portal_flags_workload_allowed(body.model_copy(update=change))
