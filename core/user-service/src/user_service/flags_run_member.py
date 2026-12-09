@@ -4,7 +4,7 @@ import json
 import os
 import re
 import sys
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from sqlalchemy import create_engine, text
 
@@ -15,7 +15,11 @@ from user_service.startup_github_fixture import GENERATION, ISSUER, install_pers
 NETWORK = "hyperme.sh"
 TENANT = UUID("8f8e8d8c-7b6a-4a59-8c3d-2e1f0a9b8c7d")
 ORGANIZATION = UUID("6e5ea9b8-0a17-56a2-8b33-ef4797ca2b04")
-RUN = re.compile(r"[1-9][0-9]{0,19}-[1-9][0-9]{0,19}-flags-(hypermesh|portal)-browser")
+ISOLATION_TENANT = uuid5(TENANT, "portal-flags-isolation")
+ISOLATION_ORGANIZATION = uuid5(ISOLATION_TENANT, "portal-flags-isolation-org")
+RUN = re.compile(
+    r"[1-9][0-9]{0,19}-[1-9][0-9]{0,19}-flags-(?:hypermesh-browser|portal-browser(?:-isolation)?)"
+)
 
 
 def validate(activation, observation):
@@ -41,11 +45,14 @@ def validate(activation, observation):
 
 def reconcile(engine, activation, observation):
     subject = validate(activation, observation)
-    profile = identifier(GENERATION, "member", TENANT, subject)
+    isolation = observation["run"].endswith("-flags-portal-browser-isolation")
+    tenant_id = ISOLATION_TENANT if isolation else TENANT
+    organization_id = ISOLATION_ORGANIZATION if isolation else ORGANIZATION
+    profile = identifier(GENERATION, "member", tenant_id, subject)
     username = observation["username"]
     label = "Flags CI " + observation["run"]
     create = observation["state"] == "prepared-disabled"
-    params = {"tenant": TENANT, "organization": ORGANIZATION, "network": NETWORK,
+    params = {"tenant": tenant_id, "organization": organization_id, "network": NETWORK,
               "person": subject, "member": profile, "subject": str(subject),
               "username": username, "issuer": ISSUER, "label": label}
 
@@ -61,7 +68,7 @@ def reconcile(engine, activation, observation):
         if tuple(installed) != (GENERATION, activation["manifest_sha256"], activation["subjects_sha256"]):
             raise ValueError("Installed TEST User generation differs")
 
-        for tenant, expected in ((None, subject), (TENANT, profile)):
+        for tenant, expected in ((None, subject), (tenant_id, profile)):
             scope(db, tenant)
             existing = db.execute(text("""
                 SELECT id,keycloak_sub,email,first_name,last_name,role_id,password,sso_provider_id,deleted_at,is_active
@@ -79,7 +86,7 @@ def reconcile(engine, activation, observation):
                 if actual != expected:
                     raise ValueError("Unexpected Flags profile identity")
 
-        scope(db, TENANT, NETWORK)
+        scope(db, tenant_id, NETWORK)
         db.execute(text("""
             SELECT o.id FROM organizations o
               JOIN tenants t ON t.id=o.tenant_id
@@ -100,7 +107,7 @@ def reconcile(engine, activation, observation):
             SELECT organization_id,role,can_purchase_leases,enabled FROM organization_memberships
              WHERE tenant_id=:tenant AND user_id=:member FOR UPDATE
         """), params).all()
-        if grants and grants != [(ORGANIZATION, "member", False, True)]:
+        if grants and grants != [(organization_id, "member", False, True)]:
             raise ValueError("Foreign Flags membership")
         if create and not grants:
             db.execute(text("""
@@ -113,7 +120,7 @@ def reconcile(engine, activation, observation):
                  WHERE tenant_id=:tenant AND organization_id=:organization AND user_id=:member
                    AND role='member' AND NOT can_purchase_leases
             """), params)
-            for tenant, expected in ((TENANT, profile), (None, subject)):
+            for tenant, expected in ((tenant_id, profile), (None, subject)):
                 scope(db, tenant)
                 db.execute(text("""
                     UPDATE users SET is_active=false

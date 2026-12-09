@@ -16,6 +16,9 @@ OBSERVATION = {"issuer": member.ISSUER, "run": RUN, "subject": str(uuid4()),
     {"username": "member@test.hyperme.sh"},
     {"run": "123-1-flags-portal-browser"},
     {"run": "123-2-flags-s3rch-browser"},
+    {"run": "123-2-flags-hypermesh-browser-isolation",
+     "username": "ci-123-2-flags-hypermesh-browser-isolation@test.hyperme.sh"},
+    {"tenant": "caller-selected"},
     {"subject": "e71587d4-eb2a-50c6-b1e1-bf3674dadc40"},
     {"issuer": "https://auth.hyperme.sh/realms/controlplane"},
     {"state": "enabled"},
@@ -26,11 +29,16 @@ def test_rejects_seeded_or_foreign_identity(change):
 
 
 @pytest.mark.parametrize("withdraw", [False, True])
-def test_scopes_write_to_ordinary_membership_and_exact_run_profiles(monkeypatch, withdraw):
+@pytest.mark.parametrize("isolation", [False, True])
+def test_scopes_write_to_ordinary_membership_and_exact_run_profiles(monkeypatch, withdraw, isolation):
+    run = RUN + "-isolation" if isolation else RUN
+    observation = OBSERVATION | {"run": run, "username": f"ci-{run}@test.hyperme.sh"}
+    tenant = member.ISOLATION_TENANT if isolation else member.TENANT
+    organization = member.ISOLATION_ORGANIZATION if isolation else member.ORGANIZATION
     db = Mock()
     engine = Mock(begin=Mock(return_value=nullcontext(db)))
-    subject = member.validate(ACTIVATION, OBSERVATION)
-    profile = member.identifier(member.GENERATION, "member", member.TENANT, subject)
+    subject = member.validate(ACTIVATION, observation)
+    profile = member.identifier(member.GENERATION, "member", tenant, subject)
     install = Mock(side_effect=[subject, profile])
     monkeypatch.setattr(member, "require_test_owner", Mock())
     monkeypatch.setattr(member, "scope", Mock())
@@ -44,18 +52,19 @@ def test_scopes_write_to_ordinary_membership_and_exact_run_profiles(monkeypatch,
         result.one.return_value = (member.GENERATION, "a" * 64, "b" * 64)
         result.all.return_value = []
         if "FROM organization_memberships" in statement and withdraw:
-            result.all.return_value = [(member.ORGANIZATION, "member", False, True)]
+            result.all.return_value = [(organization, "member", False, True)]
         if statement.lstrip().startswith(("INSERT", "DELETE", "UPDATE")):
             writes.append((statement, params))
         return result
 
     db.execute.side_effect = execute
-    result = member.reconcile(engine, ACTIVATION, OBSERVATION | {
+    result = member.reconcile(engine, ACTIVATION, observation | {
         "state": "retired" if withdraw else "prepared-disabled",
     })
-    assert result["run"] == RUN
+    assert result["run"] == run
     assert result["state"] == ("withdrawn" if withdraw else "member")
-    assert writes[0][1]["organization"] == member.ORGANIZATION
+    assert writes[0][1]["organization"] == organization
+    assert writes[0][1]["tenant"] == tenant
     if withdraw:
         install.assert_not_called()
         assert {params["profile"] for _, params in writes[1:]} == {subject, profile}
