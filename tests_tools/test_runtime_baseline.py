@@ -1,4 +1,7 @@
 import importlib.util
+import os
+import subprocess
+from tempfile import TemporaryDirectory
 from pathlib import Path
 import unittest
 
@@ -26,6 +29,24 @@ class StableBaselineTest(unittest.TestCase):
         records = [{"name": digest, "metadata": {"container": {"tags": ["test", "v0.1.1"]}}}]
         self.assertEqual(policy.stable_images("hyperme-sh/component", lambda _: records),
                          {"v0.1.1": digest})
+
+    def test_tag_cannot_promote_a_different_package_version(self):
+        script = Path(__file__).resolve().parents[1] / "scripts/qualified-tag.sh"
+        with TemporaryDirectory() as directory:
+            gh = Path(directory) / "gh"
+            gh.write_text("""#!/bin/sh
+case "$*" in
+  *commits/refs/tags/v1.2.3*) printf '%040d\\n' 1 ;;
+  *contents/core/user-service/pyproject.toml*) printf '[project]\\nversion = "1.2.2"\\n' ;;
+  *) exit 3 ;;
+esac
+""")
+            gh.chmod(0o700)
+            env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"],
+                   "GITHUB_REPOSITORY": "hyperme-sh/user-service"}
+            result = subprocess.run(["bash", str(script), "v1.2.3"], env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Stable tag differs", result.stderr)
 
     def test_no_baseline_for_first_major_release(self):
         self.assertIsNone(policy.prior_release([{"tag_name": "v0.2.0"}], "v1.0.0"))

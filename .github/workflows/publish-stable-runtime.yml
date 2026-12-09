@@ -7,10 +7,6 @@ on:
         description: Exact approved stable version tag
         required: true
         type: string
-      qualification_run:
-        description: Successful main runtime publication run
-        required: true
-        type: string
 
 permissions: {}
 concurrency:
@@ -18,44 +14,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  qualify:
     if: github.ref == 'refs/heads/main'
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
       actions: read
       contents: read
-      packages: write
+      packages: read
+    outputs:
+      revision: ${{ steps.qualified.outputs.revision }}
+      test_tag: ${{ steps.qualified.outputs.test_tag }}
+      digest: ${{ steps.qualified.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Promote the qualified owner image
+      - name: Verify the qualified image and its compatibility
+        id: qualified
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-          QUALIFICATION_RUN: ${{ inputs.qualification_run }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          [[ "$QUALIFICATION_RUN" =~ ^[1-9][0-9]*$ ]]
-          component=${GITHUB_REPOSITORY#*/}
-          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$VERSION" --jq .sha)
-          [[ "$tag_sha" =~ ^[a-f0-9]{40}$ ]]
-          declared=$(gh api -H 'Accept: application/vnd.github.raw+json' \
-            "repos/$GITHUB_REPOSITORY/contents/releases/candidate/release.json?ref=$tag_sha")
-          jq -e --arg component "$component" --arg version "${VERSION#v}" '
-            select(.schema_version == 1 and .line == ($version | split(".") | .[0:2] | join("."))
-              and (.components | keys) == [$component])
-            | .components[$component]
-            | select(.version == $version)
-            | .artifact as $artifact
-            | select($artifact.kind == "package"
-                and ($artifact.sha256 | test("^[a-f0-9]{64}$"))
-                and $artifact.uri == ("urn:sha256:" + $artifact.sha256))
-          ' <<< "$declared" >/dev/null
+          qualification=$(bash scripts/qualified-tag.sh "$VERSION")
+          read -r tag_sha qualified_tag digest <<<"$qualification"
 
           gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/version-policy.yml/runs" \
             -f event=push -f branch="$VERSION" -f head_sha="$tag_sha" --paginate --slurp |
@@ -65,36 +51,6 @@ jobs:
                          and .head_repository.full_name == .repository.full_name)]
               | max_by(.id) | .conclusion == "success"
             ' >/dev/null
-
-          verify_run() {
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1" |
-              jq -e --arg sha "$tag_sha" --arg event "$2" --arg branch "$3" --arg path "$4" '
-                select(.head_sha == $sha and .event == $event and .head_branch == $branch and
-                .path == $path and .head_repository.full_name == .repository.full_name and
-                .conclusion == "success")
-              '
-          }
-          verify_run "$QUALIFICATION_RUN" push main .github/workflows/service.yml >/dev/null
-          producer=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN/jobs?filter=all&per_page=100" |
-            jq -ecs '
-              [.[].jobs[] | select(.name == "service")] | max_by([.run_attempt, .id])
-              | select(.conclusion == "success" and
-                  any(.steps[]; .name == "Publish the qualified main runtime and record its digest" and .conclusion == "success"))
-            ')
-          qualification_attempt=$(jq -er '.run_attempt | select(type == "number" and . > 0)' <<< "$producer")
-          job=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$producer")
-          qualified_tag="test-$tag_sha"
-          if [[ "$qualification_attempt" != 1 ]]; then
-            qualified_tag="$qualified_tag-$QUALIFICATION_RUN-$qualification_attempt"
-          fi
-          log_options=()
-          if gh api --help | grep -F -- --allow-escape-sequences >/dev/null; then
-            log_options+=(--allow-escape-sequences)
-          fi
-          digest=$(gh api "${log_options[@]}" "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" |
-            awk -v tag="$qualified_tag:" '$2 == tag && $3 == "digest:" && $5 == "size:" { print $4 }' |
-            sort -u)
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
 
           export DOCKER_CONFIG
           DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/owner-stable-registry.XXXXXX")
@@ -109,9 +65,6 @@ jobs:
           authfile="$DOCKER_CONFIG/config.json"
           printf '%s' "$GH_TOKEN" | skopeo login --authfile "$authfile" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
           repository="ghcr.io/${GITHUB_REPOSITORY,,}/runtime"
-          digest_of() {
-            docker buildx imagetools inspect "$1" --format '{{ .Manifest.Digest }}'
-          }
           snapshot_image() {
             local ref="$1" expected="$2" snapshot="$3"
             mkdir "$snapshot"
@@ -146,6 +99,45 @@ jobs:
           python3 scripts/check-runtime-compatibility.py "$GITHUB_REPOSITORY" "$VERSION" "$tag_sha" "$candidate_local" \
             "$previous_tag" "$previous_revision" "$previous_local"
 
+          printf 'revision=%s\ntest_tag=%s\ndigest=%s\n' "$tag_sha" "$qualified_tag" "$digest" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: qualify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "debrunner"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Copy the qualified manifest to its stable tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          tag_sha: ${{ needs.qualify.outputs.revision }}
+          qualified_tag: ${{ needs.qualify.outputs.test_tag }}
+          digest: ${{ needs.qualify.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$tag_sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$qualified_tag" =~ ^test-${tag_sha}(-[1-9][0-9]*-[1-9][0-9]*)?$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$VERSION" --jq .sha)" = "$tag_sha"
+
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/owner-stable-registry.XXXXXX")
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          authfile="$DOCKER_CONFIG/config.json"
+          printf '%s' "$GH_TOKEN" | skopeo login --authfile "$authfile" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}/runtime"
+          qualified_snapshot="$DOCKER_CONFIG/qualified"
+          mkdir "$qualified_snapshot"
+          skopeo copy --authfile "$authfile" --all --preserve-digests "docker://$repository:$qualified_tag" "dir:$qualified_snapshot"
+          printf '%s  %s\n' "${digest#sha256:}" "$qualified_snapshot/manifest.json" | sha256sum --check --status
+          digest_of() {
+            docker buildx imagetools inspect "$1" --format '{{ .Manifest.Digest }}'
+          }
           target="$repository:$VERSION"
           if docker manifest inspect "$target" >/dev/null 2>"$DOCKER_CONFIG/lookup.err"; then
             test "$(digest_of "$target")" = "$digest"
@@ -158,6 +150,4 @@ jobs:
             exit 1
           fi
           test "$(digest_of "$target")" = "$digest"
-          jq -cn --arg version "$VERSION" --arg revision "$tag_sha" --arg repository "$repository" \
-            --arg digest "$digest" '{schema_version:1,version:$version,revision:$revision,repository:$repository,digest:$digest}' |
-            tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'Verified %s at %s from %s\n' "$target" "$digest" "$tag_sha" >> "$GITHUB_STEP_SUMMARY"

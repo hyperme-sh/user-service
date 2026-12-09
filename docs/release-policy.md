@@ -1,7 +1,7 @@
 # Release compatibility
 
 The owner stable runtime workflow binds an existing authorized version tag to its
-source revision, the candidate User wheel digest, a successful tag version check,
+source revision, the tagged User package version, a successful tag version check,
 and successful main-image qualification at that revision.
 Before publication it checks the OpenAPI contract exported from the qualified OCI image against the most recent published stable
 OCI version on the same major line. An existing private request may add optional

@@ -163,7 +163,7 @@ Operator-ban behavior, the closure worker, and the private role plan are describ
 
 ## Release and versioning
 
-`user-service` and `operator-ban-store` are version **0.2.5**. `release-policy.json` and `releases/candidate/release.json` record line `0.2`. Service releases are container images with channel or version tags, as described in [docs/releasing.md](docs/releasing.md). Automatic package prereleases are not published. A stable `vMAJOR.MINOR.PATCH` release, when used, is a separate tag and an accepted baseline. Admission steps are in [docs/release-policy.md](docs/release-policy.md).
+`user-service` and `operator-ban-store` are version **0.2.5**. `release-policy.json` records the authorized package versions. Service releases are container images with channel or version tags, as described in [docs/releasing.md](docs/releasing.md). Automatic package prereleases are not published. A stable `vMAJOR.MINOR.PATCH` release, when used, is a separate tag and an accepted baseline. Admission steps are in [docs/release-policy.md](docs/release-policy.md).
 
 ## License
 
