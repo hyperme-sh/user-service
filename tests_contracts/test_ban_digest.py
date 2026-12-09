@@ -1,7 +1,7 @@
 """Owner hash and HTTP authorization contracts; isolated fake database."""
 import sys
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from contextlib import asynccontextmanager
@@ -19,7 +19,9 @@ def test_canonical_active_set_and_tenant_binding():
     assert fingerprint(tenant, rows) == fingerprint(tenant, list(reversed(rows))+rows)
     assert fingerprint(tenant, rows) != fingerprint(other, rows)
     assert fingerprint(tenant, rows) != fingerprint(tenant, rows[:1])
-    assert fingerprint(tenant, []) == fingerprint(tenant, [])
+    assert fingerprint(UUID(int=1), []) == (
+        "sha256-v1:7db475db5537438aea1913c6402394594b30888b1cd5c6bbbd4938c2db36b6ff"
+    )
 
 
 def test_authorization_fresh_reads_and_exact_fields(monkeypatch):
