@@ -95,7 +95,7 @@ def interrupt_before_membership(connection, cursor, statement, parameters, conte
         raise RuntimeError("interrupted before membership was written")
 
 
-@pytest.mark.parametrize("member", [RENTER, owner.PORTAL_MEMBER])
+@pytest.mark.parametrize("member", [RENTER, owner.PORTAL_MEMBER, owner.FLAGS_MEMBER])
 def test_additive_owner_transaction_and_retry(empty_authority_owner, monkeypatch, member):
     from test_fixture_bootstrap import bootstrap
 
@@ -145,6 +145,28 @@ def test_portal_member_refuses_billing_and_mismatched_provider_subject():
     after["accounts"][-1]["can_purchase_leases"] = True
     with pytest.raises(ValueError):
         plan(*plan_inputs(before, subjects, after, member=member), **options)
+
+
+@pytest.mark.parametrize("change", [
+    {"host_owner": True},
+    {"can_purchase_leases": True},
+    {"grants": [{"scope": "organization", "target": "primary", "role": "admin"}]},
+    {"grants": [{"scope": "organization", "target": "other", "role": "member"}]},
+])
+def test_flags_plan_refuses_expanded_or_foreign_scope(change):
+    member = owner.FLAGS_MEMBER
+    before, subjects, after = inputs(member)
+    after["accounts"][-1].update(change)
+    with pytest.raises(ValueError):
+        plan(*plan_inputs(before, subjects, after, member=member), fixture=member["key"])
+
+
+def test_flags_plan_refuses_primary_member_as_provider_subject():
+    member = owner.FLAGS_MEMBER
+    before, subjects, after = inputs(member)
+    primary = next(row["id"] for row in json.loads(before)["accounts"] if row["key"] == "primary-member")
+    with pytest.raises(ValueError, match="Provider identity binding differs"):
+        plan(*plan_inputs(before, subjects, after, member=member, override=primary), fixture=member["key"])
 
 
 @pytest.mark.parametrize("portal_first", [False, True])
@@ -237,11 +259,45 @@ def test_desktop_renter_preserves_portal_and_startup_topology(empty_authority_ow
     assert renter["changed"] is True
     assert renter["subject"] == RENTER["id"]
     assert owner.apply(engine, *renter_arguments, **renter_options) == {**renter, "changed": False}
+
+    flags = owner.FLAGS_MEMBER
+    roster_with_renter = json.loads(renter_arguments[1])
+    with engine.begin() as db:
+        fixture_topology.scope(db, renter_plan["tenant"])
+        primary_id = next(row["id"] for row in roster_with_renter["accounts"] if row["key"] == "primary-member")
+        primary_query = text("""
+            SELECT u.id,u.email,u.keycloak_sub,u.is_active,u.role_id,
+                   m.organization_id,m.role,m.can_purchase_leases,m.enabled
+            FROM users u JOIN organization_memberships m ON m.user_id=u.id AND m.tenant_id=u.tenant_id
+            WHERE u.keycloak_sub=:subject
+        """)
+        primary_before = db.execute(primary_query, {"subject": primary_id}).one()
+    flags_arguments = plan_inputs(
+        renter_arguments[1], json.loads(renter_arguments[3]),
+        {**roster_with_renter, "accounts": [*roster_with_renter["accounts"], flags]},
+        member=flags,
+    )
+    flags_options = {"fixture": flags["key"]}
+    installed_flags = owner.apply(engine, *flags_arguments, **flags_options)
+    assert installed_flags["changed"] is True
+    assert installed_flags["subject"] == "589022c5-9c62-53de-a720-af81c2310704"
+    assert installed_flags["predecessor_sha256"] == renter["successor_sha256"]
+    assert owner.apply(engine, *flags_arguments, **flags_options) == {**installed_flags, "changed": False}
     with engine.begin() as db:
         fixture_topology.topology(db, roster)
         fixture_topology.scope(db, renter_plan["tenant"])
-        for user, can_purchase in ((applied["user_id"], False), (renter["user_id"], True)):
+        assert db.execute(primary_query, {"subject": primary_id}).one() == primary_before
+        for user, can_purchase in ((applied["user_id"], False), (renter["user_id"], True),
+                                   (installed_flags["user_id"], False)):
             assert db.execute(text("""
                 SELECT organization_id, role, can_purchase_leases, enabled
                 FROM organization_memberships WHERE user_id=:user
             """), {"user": uuid.UUID(user)}).one() == (renter_plan["org"], "member", can_purchase, True)
+        other = next(row["id"] for row in roster["organizations"] if row["key"] == "other")
+        db.execute(text("""
+            INSERT INTO organization_memberships (tenant_id,organization_id,user_id,role,can_purchase_leases,enabled)
+            VALUES (:tenant,:org,:user,'member',false,true)
+        """), {"tenant": renter_plan["tenant"], "org": uuid.UUID(other),
+               "user": uuid.UUID(installed_flags["user_id"])})
+    with pytest.raises(ValueError, match="Unexpected scope for the Flags TEST member"):
+        owner.apply(engine, *flags_arguments, **flags_options)
