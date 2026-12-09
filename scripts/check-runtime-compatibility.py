@@ -58,6 +58,25 @@ def normalize_private_string_enum(previous, candidate):
         new_enum['enum'] = old_values
 
 
+def normalize_recovery_check(previous, candidate):
+    """Normalize only the reviewed input extension to the authority check."""
+    properties = candidate.get('properties', {})
+    old = previous.get('properties', {})
+    subject = {'anyOf': [{'type': 'string', 'minLength': 1, 'maxLength': 512},
+                         {'type': 'null'}], 'title': 'Cancel Subject'}
+    if ('cancel_subject' in old or properties.get('cancel_subject') not in (subject, {**subject, 'default': None})
+            or 'cancel_subject' in candidate.get('required', [])):
+        return
+    old_enum = old.get('action', {}).get('enum', [])
+    new_enum = properties.get('action', {}).get('enum', [])
+    action = 'network.recovery.cancel'
+    if (action in old_enum or new_enum.count(action) != 1
+            or [item for item in new_enum if item != action] != old_enum):
+        return
+    properties['action']['enum'] = old_enum
+    del properties['cancel_subject']
+
+
 def compatible_openapi(old, new):
     """Allow additive operations and strictly wider private request inputs.
 
@@ -109,6 +128,12 @@ def compatible_openapi(old, new):
         except (KeyError, TypeError, ValueError, IndexError):
             return False
         uses = paths | new_references.get(reference, set())
+        if (reference == '#/components/schemas/Check'
+                and uses == {('paths', '/api/v1/authority/check', 'post', 'requestBody',
+                              'content', 'application/json', 'schema')}
+                and not aliased(pointer_path(reference), uses, reference_paths)
+                and isinstance(candidate, dict) and isinstance(previous, dict)):
+            normalize_recovery_check(previous, candidate)
         if (reference.startswith('#/components/schemas/') and reference.count('/') == 3
                 and all(map(private_request_schema, uses))
                 and not aliased(pointer_path(reference), uses, reference_paths)

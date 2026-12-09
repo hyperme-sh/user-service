@@ -7,7 +7,9 @@ Before publication it checks the OpenAPI contract exported from the qualified OC
 OCI version on the same major line. An existing private request may add optional
 properties to a closed object schema used exclusively as a private request body.
 A string enum in that schema may also add values while retaining every existing
-value and constraint. Public request and response schemas retain exact comparison. The baseline manifest is verified against
+value and constraint. For the public `POST /api/v1/authority/check` request alone, the comparison accepts the
+`network.recovery.cancel` action and optional bounded `cancel_subject` input together.
+Responses, other public requests, and existing fields retain exact comparison. The baseline manifest is verified against
 the OCI package inventory and the revision of its matching source tag. An existing stable version can only be retried
 with the same qualified image.
 

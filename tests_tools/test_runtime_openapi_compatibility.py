@@ -56,6 +56,27 @@ class OpenAPICompatibility(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "existing OpenAPI"):
             policy.compare(self.before, self.after, patch=True)
 
+    def test_recovery_check_is_exclusive_to_the_public_request(self):
+        endpoint = '/api/v1/authority/check'
+        ref = {'$ref': '#/components/schemas/Check'}
+        before = deepcopy(self.before)
+        operation = before['paths'].pop(self.path)['post']
+        operation['requestBody']['content']['application/json']['schema'] = ref
+        before['paths'][endpoint] = {'post': operation}
+        schema = before['components']['schemas'].pop('Query')
+        schema['properties']['action'] = {'type': 'string', 'enum': ['network.admin'], 'title': 'Action'}
+        before['components']['schemas']['Check'] = schema
+        after = deepcopy(before)
+        properties = after['components']['schemas']['Check']['properties']
+        properties['action']['enum'].append('network.recovery.cancel')
+        properties['cancel_subject'] = {'anyOf': [{'type': 'string', 'minLength': 1, 'maxLength': 512},
+                                                   {'type': 'null'}], 'default': None, 'title': 'Cancel Subject'}
+        policy.compare(before, after, patch=True)
+        for doc in (before, after):
+            doc['paths'][endpoint]['post']['responses']['200']['content'] = {'application/json': {'schema': ref}}
+        with self.assertRaisesRegex(ValueError, 'existing OpenAPI'):
+            policy.compare(before, after, patch=True)
+
     def test_indirect_response_reference_is_refused(self):
         private_body_schema = (
             "#/paths/~1api~1v1~1internal~1key-authority/post/requestBody/content/application~1json/schema"
