@@ -35,7 +35,16 @@ PORTAL_MEMBER = {
     "password_secret": "test-fixture-portal-device-transfer-member-password",
     "can_purchase_leases": False,
 }
-FIXTURES = {row["key"]: row for row in (RENTER, PORTAL_MEMBER)}
+FLAGS_MEMBER = {
+    **PORTAL_MEMBER,
+    "key": "flags-browser-member",
+    "id": "589022c5-9c62-53de-a720-af81c2310704",
+    "email": "flags-browser-member@test.hyperme.sh",
+    "password_secret": "test-fixture-flags-browser-member-password",
+}
+FLAGS_TENANT = "8f8e8d8c-7b6a-4a59-8c3d-2e1f0a9b8c7d"
+FLAGS_ORG = "6e5ea9b8-0a17-56a2-8b33-ef4797ca2b04"
+FIXTURES = {row["key"]: row for row in (RENTER, PORTAL_MEMBER, FLAGS_MEMBER)}
 
 
 def topology_steps(previous, predecessors, binding_digest):
@@ -83,9 +92,9 @@ def plan(previous, desired, previous_bindings, desired_bindings, *, fixture=RENT
         json.loads, (previous, desired, previous_bindings, desired_bindings)
     )
     steps = topology_steps(previous, topology_predecessors, old_subjects.get("manifest_sha256"))
-    renter = fixture == RENTER["key"]
-    allow_startup = renter or bool(steps and steps[-1]["addition"]["key"] == "startup-nightly")
-    validation = dict(generation=GENERATION, issuer=ISSUER, retained_host_state=renter)
+    retained_roster = fixture in (RENTER["key"], FLAGS_MEMBER["key"])
+    allow_startup = retained_roster or bool(steps and steps[-1]["addition"]["key"] == "startup-nightly")
+    validation = dict(generation=GENERATION, issuer=ISSUER, retained_host_state=retained_roster)
     validate(owner_scope(before, allow_startup=allow_startup), old_subjects, **validation)
     _, tenants, orgs, _, _ = validate(owner_scope(after, allow_startup=allow_startup), new_subjects, **validation)
     old_hash, new_hash, old_subject_hash, new_subject_hash = (
@@ -100,6 +109,10 @@ def plan(previous, desired, previous_bindings, desired_bindings, *, fixture=RENT
             or json.dumps(new_subjects, sort_keys=True) != json.dumps(expected_bindings, sort_keys=True)
             or orgs["primary"]["tenant"] != "active" or tenants["active"]["active"] is not True):
         raise ValueError("Only the exact declared member addition is supported")
+    if fixture == FLAGS_MEMBER["key"] and (
+        tenants["active"]["id"], tenants["active"]["network"], orgs["primary"]["id"]
+    ) != (FLAGS_TENANT, "hyperme.sh", FLAGS_ORG):
+        raise ValueError("Canonical Flags TEST tenant and organization required")
     tenant = uuid.UUID(tenants["active"]["id"])
     subject = uuid.UUID(member["id"])
     profile = identifier(GENERATION, "member", tenant, subject)
@@ -173,6 +186,15 @@ def apply(engine, previous, desired, previous_bindings, desired_bindings, *, fix
               AND a.tenant_context=:tenant AND u.tenant_id IS NULL AND u.keycloak_sub=:subject_text
               AND u.email=:email AND u.is_active
         """), args).scalar_one()
+        if fixture == FLAGS_MEMBER["key"] and not db.scalar(text("""
+            SELECT EXISTS (
+                SELECT 1 FROM users WHERE id=:subject AND tenant_id IS NULL
+                  AND deleted_at IS NULL AND role_id IS NULL AND password IS NULL
+            ) AND NOT EXISTS (
+                SELECT 1 FROM authority_network_admins WHERE user_id=:subject
+            )
+        """), args):
+            raise ValueError("Unexpected authority for the Flags TEST identity")
         db.execute(text("SELECT set_config('app.current_tenant_id',CAST(:tenant AS text),true), "
                         "set_config('app.current_network_id','',true)"), args)
         if args["can_purchase_leases"]:
@@ -205,9 +227,36 @@ def apply(engine, previous, desired, previous_bindings, desired_bindings, *, fix
         expected_groups = [(args["membership"], args["group"])] if args["can_purchase_leases"] else []
         if groups != expected_groups:
             raise ValueError("Unexpected TEST fixture groups")
+        if fixture == FLAGS_MEMBER["key"]:
+            verify_flags_scope(db, args)
     return dict(generation=GENERATION, subject=str(args["subject"]), user_id=str(args["profile"]),
                 predecessor_sha256=before[0], successor_sha256=after[0], subjects_sha256=after[1],
                 changed=installed == before)
+
+
+def verify_flags_scope(db, args):
+    db.execute(text("SELECT set_config('app.current_network_id',:network,true)"), args)
+    if not db.scalar(text("""
+        SELECT EXISTS (
+            SELECT 1 FROM tenants t
+            JOIN authority_tenants a ON a.tenant_id=t.id
+            JOIN authority_networks n ON n.id=a.network_id
+            JOIN roles r ON r.tenant_id=t.id AND r.id=:role
+            JOIN users u ON u.tenant_id=t.id AND u.id=:profile
+            WHERE t.id=:tenant AND t.is_active AND n.id=:network AND n.enabled
+              AND r.name='user' AND r.permissions='[]'::jsonb
+              AND u.deleted_at IS NULL AND u.password IS NULL
+        ) AND NOT EXISTS (
+            SELECT 1 FROM authority_host_owners WHERE tenant_id=:tenant AND user_id=:profile
+        ) AND NOT EXISTS (
+            SELECT 1 FROM organization_memberships
+            WHERE tenant_id=:tenant AND user_id=:profile AND organization_id<>:org
+        ) AND NOT EXISTS (
+            SELECT 1 FROM operator_bans WHERE tenant_id=:tenant AND subject_kind='user'
+              AND subject_id IN (:subject,:profile) AND lifted_at IS NULL
+        )
+    """), args):
+        raise ValueError("Unexpected scope for the Flags TEST member")
 
 
 if __name__ == "__main__":
