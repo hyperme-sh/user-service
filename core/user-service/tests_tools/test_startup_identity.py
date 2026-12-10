@@ -1,5 +1,4 @@
 import copy
-import hashlib
 import json
 from pathlib import Path
 import sys
@@ -41,12 +40,6 @@ class StartupIdentityTests(unittest.TestCase):
         for field in ('entra_tenant_id','entra_account_id','sea_public_key'):
             config=dict(self.config);config[field]=''
             with self.subTest(field=field),self.assertRaises(ValueError): person_plan(config,None,[])
-
-    def test_vendored_contract_matches_recorded_source_bytes(self):
-        source=ROOT/'src/user_service'
-        record=json.loads((source/'startup_contract_source.json').read_text())
-        self.assertEqual(record['revision'],'158ef3d50092706c31fd92062588f122b3046b97')
-        self.assertEqual(hashlib.sha256((source/'_startup_contract.py').read_bytes()).hexdigest(),record['sha256'])
 
     def test_startup_endpoint_refuses_ordinary_and_disabled_callers(self):
         from user_service.startup_routes import authorize
@@ -162,7 +155,7 @@ class ScopeConfigurationTests(unittest.IsolatedAsyncioTestCase):
 class StoredSeaRefreshTests(unittest.TestCase):
     """A stored owner row whose only difference is the configured SEA key is accepted."""
 
-    OTHER_SEA = 'XBHZ6mjG49urRaQPrKHjyZ6OAsXmhicGp-B1UuezcDA.AAWL2MLqQ0K0qCkdHGfKFlo9HMgBh7vUqn9uuvci0sg'
+    OTHER_SEA = 'CNmZBXuj0tlpJgBFxVuX8IkCWVmm9DTWUdIH0Z-5bp5P4Ohuvg5k-FuWqcdSld9h.joDx-lsbPO23v-jf_W26dLJ12HW8bMQ-kE5QXyVqtCVf_UPpTTniLWFQHnAKlA6A'
 
     def setUp(self):
         from user_service._startup_contract import binding_fingerprint
@@ -193,6 +186,12 @@ class StoredSeaRefreshTests(unittest.TestCase):
         self.assertNotEqual(fingerprint(config), self.stored['mapping_sha256'])
         self.assertTrue(stored_mapping_matches(config, self.stored))
         self.assertEqual(person_plan(config, self.stored, [self.person]), self.person)
+
+    def test_retired_sea_owner_is_rejected(self):
+        stored = dict(self.stored, sea_public_key='axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY.T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU',
+                      mapping_sha256='312a4d54b511a1af403ad9fa65eb66819d1b3b725e5917830be346e54c05f206')
+        with self.assertRaisesRegex(StartupConflict, 'Configured startup mapping differs'):
+            person_plan(self.config, stored, [self.person])
 
     def test_same_envelope_rerun_is_unchanged(self):
         from user_service.startup_identity import stored_mapping_matches

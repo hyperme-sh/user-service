@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "versions": {
-    "core/user-service/contracts/pyproject.toml": "0.2.6",
-    "core/user-service/pyproject.toml": "0.2.6"
+    "core/user-service/contracts/pyproject.toml": "0.2.7",
+    "core/user-service/pyproject.toml": "0.2.7"
   },
   "restorations": [
     {
@@ -32,7 +32,7 @@
     "aiuditor-service": "0.1.0",
     "controlplane-events": "0.1.2",
     "operator-ban-store": "0.1.2",
-    "user-service": "0.2.6",
+    "user-service": "0.2.7",
     "host-binding-store": "0.1.0",
     "hypermesh-service": "0.2.0",
     "acl-service": "0.1.0",
@@ -57,7 +57,7 @@
     "hypermesh-gateway-service": "0.1.0",
     "controlplane-api": "0.23.0",
     "controlplane-legacy-auth-bridge": "0.1.0",
-    "controlplane-identity": "0.15.0",
+    "controlplane-identity": "0.16.1",
     "hypermesh-orchestrator": "0.1.0",
     "hypermesh": "0.1.0",
     "controlplane-keycloak-checks": "0.1.0",

@@ -42,10 +42,8 @@ reconciliation and Auth broker binding update the stored `sea_public_key` and
 other difference still raises the existing conflict. Read paths that check the
 stored row accept the same SEA-only difference without writing.
 
-The small additive identity contract is copied byte-for-byte from the source
-revision recorded in `startup_contract_source.json`. Its digest is checked by
-unit tests. This avoids changing transitive dependency pins or package versions.
-The migration and contract are included in the existing wheel/sdist consumers.
+User Service validates startup mappings through its controlplane-identity dependency.
+A stored P-384 key can rotate within the same owner mapping.
 Transaction, concurrency, rollback, conflict and tenant isolation cases are
 part of the owner CI suite; agents do not run them manually. The central
 scheduled batch consumes the same owner suite from main.

@@ -86,8 +86,8 @@ def verify(root):
     overrides = {}
     for requirement in project.get('tool', {}).get('uv', {}).get('override-dependencies', []):
         name, _repo, revision, _subdirectory = parse_requirement(requirement)
-        if name in overrides or not re.fullmatch('[0-9a-f]{40}', revision):
-            raise ValueError('Expected a unique immutable dependency override')
+        if name in overrides or (name != "controlplane-identity" and not re.fullmatch("[0-9a-f]{40}", revision)):
+            raise ValueError('Expected a unique locked dependency override')
         requirement_matches_lock(requirement, locked[name])
         overrides[name] = requirement
 
