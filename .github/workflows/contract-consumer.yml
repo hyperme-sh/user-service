@@ -9,7 +9,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17.12
         env:
           POSTGRES_PASSWORD: package-test-only
         ports:
