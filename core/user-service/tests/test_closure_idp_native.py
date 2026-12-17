@@ -55,6 +55,7 @@ def native_keycloak(require_docker):
                         "publicClient": False,
                         "secret": secret,
                         "serviceAccountsEnabled": True,
+                        "defaultClientScopes": ["basic", "roles", "kc-admin-api"],
                         "standardFlowEnabled": False,
                         "directAccessGrantsEnabled": False,
                     },

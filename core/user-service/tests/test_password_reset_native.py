@@ -104,6 +104,7 @@ def reset_issuer(require_docker, tmp_path_factory):
                     root = f"/admin/realms/{realm}"
                     for config in (
                         {"clientId": "operator-password-reset", "publicClient": False, "secret": secret,
+                         "defaultClientScopes": ["basic", "roles", "kc-admin-api"],
                          "serviceAccountsEnabled": True, "standardFlowEnabled": False},
                         {"clientId": "reset-login", "publicClient": True, "directAccessGrantsEnabled": True,
                          "standardFlowEnabled": False},
