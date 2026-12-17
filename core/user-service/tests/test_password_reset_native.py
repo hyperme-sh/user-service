@@ -237,7 +237,10 @@ async def test_native_password_action_delivers_redeems_and_is_single_use(reset_c
     async with httpx.AsyncClient(follow_redirects=True, trust_env=False, verify=s.tls) as browser:
         await redeem(browser, link, changed)
     assert (await login(s, username, changed)).status_code == 200
-    assert (await login(s, username, old)).status_code == 401
+    denied = await login(s, username, old)
+    assert denied.status_code == 400
+    assert denied.json()["error"] == "invalid_grant"
+    assert "access_token" not in denied.json()
     assert (await login(s, other_name, other_password)).status_code == 200
     async with httpx.AsyncClient(follow_redirects=True, trust_env=False, verify=s.tls) as browser:
         replay = await browser.get(link)
