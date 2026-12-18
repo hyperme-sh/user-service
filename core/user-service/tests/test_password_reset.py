@@ -171,7 +171,7 @@ async def test_public_plaintext_remote_authority_is_refused_even_in_test(public_
             reset.PasswordResetAuthorityClient(client)
 
 
-@pytest.mark.parametrize("name", ["PASSWORD_RESET_DATABASE_URL", "PASSWORD_RESET_KEYCLOAK_CLIENT_SECRET"])
+@pytest.mark.parametrize("name", ["PLANE_USER_RESET_TOKEN", "PASSWORD_RESET_KEYCLOAK_CLIENT_SECRET"])
 async def test_public_app_will_not_start_with_private_credentials(monkeypatch, name):
     from user_service.app import create_app
     monkeypatch.setenv(name, "private-do-not-log")
@@ -289,3 +289,22 @@ async def test_reset_reserves_quota_before_awaiting_provider(http_client, tenant
         release.set()
     assert (await first).status_code == 200
     assert call.call_count == 1 and quota.used() == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("override", [
+    {"tenant_id": str(uuid.uuid4())}, {"user_id": str(uuid.uuid4())},
+    {"email": "other@example.com"}, {"subject": ""}, {"subject": "x" * 9000},
+])
+async def test_plane_reset_rejects_unbound_target(public_config, monkeypatch, respx_mock, override):
+    from user_service.password_reset_authority import ResetRequest, lookup
+
+    monkeypatch.setenv("PLANE_USER_RESET_TOKEN", uuid.uuid4().hex * 2)
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.example")
+    body = ResetRequest(tenant_id=uuid.uuid4(), user_id=uuid.uuid4(), email="person@example.com")
+    row = {**body.model_dump(mode="json"), "subject": "bound", **override}
+    call = respx_mock.post("https://plane.example/api/v1/hypermesh/internal/user/reset-target").mock(
+        return_value=httpx.Response(200, json=row))
+    with pytest.raises(reset.PasswordResetUnavailable):
+        await lookup(body)
+    assert call.call_count == 1
