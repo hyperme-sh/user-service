@@ -10,10 +10,10 @@ from user_service.closure_idp import IdentityEffectUnavailable, KeycloakClosureC
 
 
 @pytest.fixture(scope="module")
-def native_keycloak(require_docker):
+def native_keycloak(keycloak_image):
     secret = uuid.uuid4().hex + uuid.uuid4().hex
     with (
-        DockerContainer("quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222")
+        DockerContainer(keycloak_image)
         .with_env("KC_BOOTSTRAP_ADMIN_USERNAME", "closure-test-admin")
         .with_env("KC_BOOTSTRAP_ADMIN_PASSWORD", secret)
         .with_exposed_ports(8080)

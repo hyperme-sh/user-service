@@ -30,11 +30,9 @@ from user_service.password_reset import (
 )
 
 PYTHON = "python:3.13-slim-bookworm@sha256:281d39ff02e3b389401586134ff9e6572954687822a58055ec07a60ded4e0b7f"
-KEYCLOAK = "quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222"
-
 
 @pytest.fixture(scope="module")
-def reset_issuer(require_docker, tmp_path_factory):
+def reset_issuer(keycloak_image, tmp_path_factory):
     bootstrap, secret = uuid.uuid4().hex * 2, uuid.uuid4().hex * 2
     directory = tmp_path_factory.mktemp("reset-issuer-tls")
     ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -76,7 +74,7 @@ def reset_issuer(require_docker, tmp_path_factory):
             cert = leaf.add_extension(x509.SubjectAlternativeName([host_name]), critical=False).sign(ca_key, hashes.SHA256())
             cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
             cert_path.chmod(0o644)
-            with (DockerContainer(KEYCLOAK).with_network(network)
+            with (DockerContainer(keycloak_image).with_network(network)
                   .with_env("KC_BOOTSTRAP_ADMIN_USERNAME", "reset-test-admin")
                   .with_env("KC_BOOTSTRAP_ADMIN_PASSWORD", bootstrap).with_exposed_ports(8443)
                   .with_volume_mapping(str(cert_path), "/tls/server.pem", mode="ro")

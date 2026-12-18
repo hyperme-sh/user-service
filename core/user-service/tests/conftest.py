@@ -43,6 +43,18 @@ def require_docker() -> None:
 
 
 @pytest.fixture(scope="session")
+def keycloak_image(require_docker: None) -> str:
+    """Refresh the owner image once and share the same local image across both issuers."""
+    import docker
+
+    client = docker.from_env()
+    try:
+        return client.images.pull("ghcr.io/hyperme-sh/controlplane-keycloak:latest").id
+    finally:
+        client.close()
+
+
+@pytest.fixture(scope="session")
 def postgres_container(require_docker: None):
     with PostgresContainer("postgres:17.12-alpine@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428") as pg:
         yield pg
