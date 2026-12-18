@@ -42,13 +42,14 @@ def locked_git_revision(source, declared_pin, override=None):
         expected_pin = declared_pin
     else:
         # uv records overrides separately from the wheel's declared requirement.
-        # An override must select the same repository and the exact locked commit.
+        # A different pin must select the exact locked commit in the same repository.
         override_source = urlsplit(override)
         assert override_source._replace(query='', fragment='') == git_source._replace(
             query='', fragment=''
         )
-        expected_pin = git_source.fragment
-        assert parse_qs(override_source.query)['rev'] == [expected_pin]
+        override_pin, = parse_qs(override_source.query)['rev']
+        assert override_pin in (declared_pin, git_source.fragment)
+        expected_pin = override_pin
     assert parse_qs(git_source.query)['rev'] == [expected_pin]
     return expected_pin, git_source.fragment
 
@@ -100,6 +101,16 @@ def test_git_override_requires_matching_repository_and_exact_commit():
                      f'{repo.replace("tenancy", "identity")}?rev={commit}'):
         with pytest.raises(AssertionError):
             locked_git_revision(source, 'v0.14.0', override)
+
+
+def test_override_can_repeat_the_declared_tag_only_when_the_lock_agrees():
+    repo = 'https://github.com/hyperme-sh/controlplane-identity.git'
+    commit = 'a' * 40
+    override = f'{repo}?rev=v0.16.1'
+    source = f'{override}#{commit}'
+    assert locked_git_revision(source, 'v0.16.1', override) == ('v0.16.1', commit)
+    with pytest.raises(AssertionError):
+        locked_git_revision(source, 'v0.16.0', override)
 
 
 def test_flags_are_opt_in_by_default(monkeypatch):
