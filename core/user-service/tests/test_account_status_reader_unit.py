@@ -74,3 +74,19 @@ def test_native_reader_auth_rejects_wrong_caller(monkeypatch):
     with pytest.raises(HTTPException) as refused:
         reader.require_reader(Request({'type': 'http', 'headers': []}), Response())
     assert refused.value.status_code == 403
+
+
+async def test_oversized_status_stops_reading(monkeypatch):
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.example")
+    monkeypatch.setenv("PLANE_USER_STATUS_TOKEN", "fixture")
+    real = httpx.AsyncClient
+
+    class Oversized(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b" " * 2048
+            pytest.fail("reader continued past its response limit")
+
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, stream=Oversized()))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=transport, **kw))
+    with pytest.raises(RuntimeError, match="unavailable"):
+        await reader.plane_status("person")

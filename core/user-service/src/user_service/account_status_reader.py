@@ -1,5 +1,6 @@
 """Private account status via a read-only Plane operation."""
 import asyncio
+import json
 from contextlib import asynccontextmanager
 import os
 
@@ -22,15 +23,20 @@ async def plane_status(subject=None):
         endpoint = url.join("/api/v1/hypermesh/internal/user/status")
         async with asyncio.timeout(3), httpx.AsyncClient(
             timeout=3, trust_env=False, follow_redirects=False,
-            headers={"Authorization": "Bearer " + token},
+            headers={"Authorization": "Bearer " + token, "Accept-Encoding": "identity"},
         ) as client:
-            if subject is None:
-                response = await client.get(str(endpoint) + "/ready")
-            else:
-                response = await client.post(endpoint, json={"subject": subject})
-            if response.status_code != 200 or len(response.content) > 1024:
-                raise ValueError()
-            body = response.json()
+            method = "GET" if subject is None else "POST"
+            target = str(endpoint) + "/ready" if subject is None else endpoint
+            payload = None if subject is None else {"subject": subject}
+            async with client.stream(method, target, json=payload) as response:
+                if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
+                    raise ValueError()
+                data = bytearray()
+                async for chunk in response.aiter_bytes(chunk_size=1024):
+                    if len(data) + len(chunk) > 1024:
+                        raise ValueError()
+                    data.extend(chunk)
+            body = json.loads(data)
             field = "ready" if subject is None else "blocked"
             if (not isinstance(body, dict) or set(body) != {field} or type(body[field]) is not bool
                     or (subject is None and not body[field])):
