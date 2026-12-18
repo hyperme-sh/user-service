@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM python:3.15-alpine AS ckzg-wheel
 RUN apk add --no-cache gcc make musl-dev
-COPY --from=ghcr.io/astral-sh/uv:0.11.26 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 /uv /usr/local/bin/uv
 WORKDIR /ckzg
 ENV UV_PYTHON_DOWNLOADS=never UV_NO_CACHE=1
 COPY core/user-service/uv.lock ./
@@ -22,7 +22,7 @@ RUN --network=none set -eu; \
 
 FROM python:3.15-alpine AS build
 WORKDIR /build
-COPY --from=ghcr.io/astral-sh/uv:0.11.26 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 /uv /usr/local/bin/uv
 RUN apk add --no-cache git ca-certificates
 COPY core/user-service/pyproject.toml core/user-service/uv.lock core/user-service/LICENSE core/user-service/NOTICE ./
 COPY scripts/private-git-credential.py /usr/local/bin/private-git-credential
