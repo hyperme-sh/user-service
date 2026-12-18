@@ -1,63 +1,52 @@
-"""Mock-only private reader contracts; no database or provider calls."""
-from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, Mock
+"""Private reader contracts with an isolated HTTP transport."""
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from fastapi import HTTPException
 from user_service import account_status_reader as reader
 
 
-def connection(role=('account_status_reader', 'user_owner', 'on', False, False), scalars=None):
-    result = Mock()
-    result.one.return_value = role
-    return Mock(execute=AsyncMock(return_value=result),
-                scalar=AsyncMock(side_effect=scalars if scalars is not None else [False, False, False, True, True]))
-
-
-async def test_reader_accepts_only_explicit_read_role():
-    await reader.qualify(connection(), 'account_status_reader', 'user_owner')
-    for role in [('other', 'user_owner', 'on', False, False),
-                 ('account_status_reader', 'public', 'on', False, False),
-                 ('account_status_reader', 'user_owner', 'off', False, False),
-                 ('account_status_reader', 'user_owner', 'on', True, False),
-                 ('account_status_reader', 'user_owner', 'on', False, True)]:
-        with pytest.raises(RuntimeError):
-            await reader.qualify(connection(role), 'account_status_reader', 'user_owner')
-    for index in range(5):
-        values = [False, False, False, True, True]
-        values[index] = not values[index]
-        with pytest.raises(RuntimeError):
-            await reader.qualify(connection(scalars=values), 'account_status_reader', 'user_owner')
-
-
-async def test_default_off_never_opens_database(monkeypatch):
-    monkeypatch.delenv('ACCOUNT_STATUS_READER_ENABLED', raising=False)
-    factory = Mock()
-    monkeypatch.setattr(reader, 'create_async_engine', factory)
+async def test_default_off(monkeypatch):
+    monkeypatch.delenv("ACCOUNT_STATUS_READER_ENABLED", raising=False)
+    read = AsyncMock()
+    monkeypatch.setattr(reader, "plane_status", read)
     app = reader.create_app()
-    with pytest.raises(RuntimeError, match='disabled'):
+    with pytest.raises(RuntimeError, match="disabled"):
         async with app.router.lifespan_context(app):
             pass
-    factory.assert_not_called()
+    read.assert_not_called()
 
 
-async def test_failed_startup_disposes_and_hides_details(monkeypatch):
-    monkeypatch.setenv('ACCOUNT_STATUS_READER_ENABLED', 'true')
-    monkeypatch.setenv('ACCOUNT_STATUS_DATABASE_URL', 'postgresql://reader:private@localhost/db')
-    monkeypatch.setenv('ACCOUNT_STATUS_DATABASE_ROLE', 'account_status_reader')
-    monkeypatch.setenv('ACCOUNT_STATUS_DATABASE_SCHEMA', 'user_owner')
-    @asynccontextmanager
-    async def begin():
-        raise RuntimeError('private database material')
-        yield
-    engine = Mock(begin=begin, dispose=AsyncMock())
-    monkeypatch.setattr(reader, 'create_async_engine', Mock(return_value=engine))
-    app = reader.create_app()
-    with pytest.raises(RuntimeError, match='^Account-status reader unavailable$'):
-        async with app.router.lifespan_context(app):
-            pass
-    engine.dispose.assert_awaited_once()
+async def test_exact_person_and_separate_api_key_authority(monkeypatch):
+    read = AsyncMock(return_value=False)
+    key = AsyncMock(return_value=True)
+    monkeypatch.setattr(reader, "plane_status", read)
+    monkeypatch.setattr(reader, "key_blocked", key)
+    assert await reader.check(reader.Principal(subject="person")) == {"blocked": False}
+    assert await reader.check(reader.Principal(subject="apikey:abc")) == {"blocked": True}
+    assert await reader.check(reader.Principal(subject=" ")) == {"blocked": True}
+    read.assert_awaited_once_with("person")
+    key.assert_awaited_once()
+
+
+@pytest.mark.parametrize("payload", [{"blocked": 0}, {"blocked": None}, {}, {"ready": False}])
+async def test_invalid_or_filtered_response_refused(monkeypatch, payload):
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.example")
+    monkeypatch.setenv("PLANE_USER_STATUS_TOKEN", "fixture")
+    real = httpx.AsyncClient
+
+    def respond(request):
+        assert request.headers["Authorization"] == "Bearer fixture"
+        assert request.url.host == "plane.example"
+        return httpx.Response(200, json=payload)
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(respond), **kw))
+    with pytest.raises(RuntimeError, match="unavailable"):
+        await reader.plane_status("person")
+    with pytest.raises(RuntimeError, match="unavailable"):
+        await reader.plane_status()
 
 
 def test_private_routes_keep_owner_auth_and_exclude_mutations():
@@ -68,8 +57,6 @@ def test_private_routes_keep_owner_auth_and_exclude_mutations():
     assert status.endpoint is reader.check
     assert all(any(d.call is reader.require_reader for d in route.dependant.dependencies)
                for route in routes.values())
-    # Remove only the DB middleware: this unit isolates the actual auth dependency.
-    app.user_middleware = []
     def denied():
         raise HTTPException(403, 'refused')
     app.dependency_overrides[reader.require_reader] = denied
