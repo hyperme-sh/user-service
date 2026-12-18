@@ -18,8 +18,7 @@ from testcontainers.core.container import DockerContainer
 from testcontainers.core.network import Network
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 from asgi_lifespan import LifespanManager
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import make_url
+import json
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -347,25 +346,29 @@ async def test_native_smtp_failure_is_not_acknowledged_as_success(reset_config):
 
 
 @pytest.fixture
-async def reset_store(reset_config, migrated_sync_url, monkeypatch):
+async def reset_store(reset_config, monkeypatch):
     from controlplane_api.config import settings
     from api.infrastructure.security.tenant_session_jwt import mint_tenant_session_jwt
     s = reset_config
     subject, username, old_password = await create_user(s)
     tenant, uid = uuid.uuid4(), uuid.uuid4()
-    role, password = "reset_reader_" + uuid.uuid4().hex, uuid.uuid4().hex * 2
-    engine = create_engine(migrated_sync_url)
-    with engine.begin() as cx:
-        cx.execute(text("INSERT INTO tenants(id,name,is_active) VALUES(:id,:name,true)"), {"id": tenant, "name": str(tenant)})
-        cx.execute(text("INSERT INTO users(id,tenant_id,keycloak_sub,email,first_name,last_name,gender,is_active) "
-                        "VALUES(:id,:tenant,:subject,:email,'Reset','Native','unspecified',true)"),
-                   {"id": uid, "tenant": tenant, "subject": subject, "email": username + "@example.com"})
-        # Only generated identifiers/hex passwords are interpolated into role DDL.
-        cx.execute(text(f"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE"))
-        cx.execute(text(f"GRANT USAGE ON SCHEMA public TO {role}"))
-        cx.execute(text(f"GRANT SELECT ON users,tenants TO {role}"))
-    dsn = make_url(migrated_sync_url).set(drivername="postgresql+asyncpg", username=role, password=password)
-    monkeypatch.setenv("PASSWORD_RESET_DATABASE_URL", dsn.render_as_string(hide_password=False))
+    token = uuid.uuid4().hex * 2
+    monkeypatch.setenv("PLANE_USER_RESET_TOKEN", token)
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.invalid")
+
+    def respond(request):
+        if request.headers["authorization"] != "Bearer " + token:
+            return httpx.Response(403)
+        if request.method == "GET":
+            return httpx.Response(200, json={"ready": True})
+        data = json.loads(request.content)
+        if data != {"tenant_id": str(tenant), "user_id": str(uid), "email": username + "@example.com"}:
+            return httpx.Response(409)
+        return httpx.Response(200, json={**data, "subject": subject})
+
+    monkeypatch.setattr("user_service.password_reset_authority.plane_client",
+                        lambda key: httpx.AsyncClient(transport=httpx.MockTransport(respond),
+                                                      headers={"Authorization": "Bearer " + key}))
     guard = uuid.uuid4().hex * 2
     monkeypatch.setenv("PASSWORD_RESET_OPERATIONS_TOKEN", guard)
     monkeypatch.setattr(settings, "api_key_exchange_jwt_secret", uuid.uuid4().hex * 2)
@@ -374,20 +377,12 @@ async def reset_store(reset_config, migrated_sync_url, monkeypatch):
             "permissions": ["operator:console", "operator:support"]}, tenant_id=tenant_id)
         return {"Authorization": "Bearer " + token, "X-Tenant-ID": str(tenant_id),
                 "X-Password-Reset-Token": guard}
-    try:
-        yield SimpleNamespace(issuer=s, tenant=tenant, user=uid, email=username + "@example.com",
-                              username=username, old_password=old_password, guard=guard, engine=engine, role=role,
-                              headers=actor_headers(tenant), actor_headers=actor_headers)
-    finally:
-        with engine.begin() as cx:
-            cx.execute(text("DELETE FROM users WHERE id=:id"), {"id": uid})
-            cx.execute(text("DELETE FROM tenants WHERE id=:id"), {"id": tenant})
-            cx.execute(text(f"DROP OWNED BY {role}"))
-            cx.execute(text(f"DROP ROLE {role}"))
-        engine.dispose()
+    yield SimpleNamespace(issuer=s, tenant=tenant, user=uid, email=username + "@example.com",
+                          username=username, old_password=old_password, guard=guard,
+                          headers=actor_headers(tenant), actor_headers=actor_headers)
 
 
-async def test_private_authority_only_sends_bound_action_with_readonly_database(reset_store):
+async def test_private_authority_only_sends_bound_action_with_plane_lookup(reset_store):
     from user_service.password_reset_authority import create_app
     s = reset_store
     app = create_app()
@@ -421,15 +416,13 @@ async def test_private_authority_only_sends_bound_action_with_readonly_database(
     assert len(rows) == before + 1 and rows[-1]["recipients"] == [s.email]
 
 
-@pytest.mark.parametrize("grant", ["table", "column", "bypassrls"])
-async def test_private_authority_rejects_a_writable_database_role(reset_store, grant):
+@pytest.mark.parametrize("setting,value", [
+    ("PLANE_USER_RESET_TOKEN", ""), ("PLANE_USER_RESET_TOKEN", "wrong"),
+    ("HYPERMESH_PLANE_URL", "http://plane.invalid"),
+])
+async def test_private_authority_requires_authenticated_plane(reset_store, monkeypatch, setting, value):
     from user_service.password_reset_authority import create_app
-    s = reset_store
-    with s.engine.begin() as cx:
-        command = {"table": f"GRANT UPDATE ON users TO {s.role}",
-                   "column": f"GRANT UPDATE(email) ON users TO {s.role}",
-                   "bypassrls": f"ALTER ROLE {s.role} BYPASSRLS"}[grant]
-        cx.execute(text(command))
+    monkeypatch.setenv(setting, value)
     with pytest.raises(PasswordResetUnavailable):
         async with LifespanManager(create_app()):
-            raise AssertionError("Writable role must not start private authority")
+            raise AssertionError("Missing Plane access must prevent startup")
