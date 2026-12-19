@@ -24,7 +24,7 @@ jobs:
       packages: read
     outputs:
       revision: ${{ steps.qualified.outputs.revision }}
-      test_tag: ${{ steps.qualified.outputs.test_tag }}
+      qualified_tag: ${{ steps.qualified.outputs.qualified_tag }}
       digest: ${{ steps.qualified.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -99,7 +99,7 @@ jobs:
           python3 scripts/check-runtime-compatibility.py "$GITHUB_REPOSITORY" "$VERSION" "$tag_sha" "$candidate_local" \
             "$previous_tag" "$previous_revision" "$previous_local"
 
-          printf 'revision=%s\ntest_tag=%s\ndigest=%s\n' "$tag_sha" "$qualified_tag" "$digest" >> "$GITHUB_OUTPUT"
+          printf 'revision=%s\nqualified_tag=%s\ndigest=%s\n' "$tag_sha" "$qualified_tag" "$digest" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: qualify
@@ -115,14 +115,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           tag_sha: ${{ needs.qualify.outputs.revision }}
-          qualified_tag: ${{ needs.qualify.outputs.test_tag }}
+          qualified_tag: ${{ needs.qualify.outputs.qualified_tag }}
           digest: ${{ needs.qualify.outputs.digest }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           [[ "$tag_sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          [[ "$qualified_tag" =~ ^test-${tag_sha}(-[1-9][0-9]*-[1-9][0-9]*)?$ ]]
+          [[ "$qualified_tag" =~ ^(sha|test)-${tag_sha}(-[1-9][0-9]*-[1-9][0-9]*)?$ ]]
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$VERSION" --jq .sha)" = "$tag_sha"
 
           export DOCKER_CONFIG

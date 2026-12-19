@@ -5,7 +5,7 @@ Original and rebuilt wheels verify owner LICENSE and NOTICE bytes.
 
 The existing runtime preserves indexed installed dependency legal texts.
 CI verifies installed owner/legal bytes and scans every image layer before the
-existing GHCR publisher advances moving TEST. No third-party source archives
+existing GHCR publisher advances `latest` on qualified `main`. No third-party source archives
 are downloaded or bundled; no registry settings are changed.
 
 Reachable history includes fetched branches, tags and archived wheel members,

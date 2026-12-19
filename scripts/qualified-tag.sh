@@ -35,13 +35,18 @@ for QUALIFICATION_RUN in $runs; do
     [[ -n "$job" ]] || continue
     attempt_status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN/attempts/$qualification_attempt" --jq .conclusion)
     [[ "$attempt_status" == success ]] || continue
-    qualified_tag="test-$tag_sha"
-    if [[ "$qualification_attempt" != 1 ]]; then
-      qualified_tag="$qualified_tag-$QUALIFICATION_RUN-$qualification_attempt"
-    fi
-    digest=$(gh api "${log_options[@]}" "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" |
-      awk -v tag="$qualified_tag:" '$2 == tag && $3 == "digest:" && $5 == "size:" { print $4 }' |
-      sort -u)
+    digest=
+    for tag_prefix in sha test; do
+      qualified_tag="${tag_prefix}-${tag_sha}"
+      if [[ "$qualification_attempt" != 1 ]]; then
+        qualified_tag="$qualified_tag-$QUALIFICATION_RUN-$qualification_attempt"
+      fi
+      digest=$(gh api "${log_options[@]}" "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" |
+        awk -v tag="$qualified_tag:" '$2 == tag && $3 == "digest:" && $5 == "size:" { print $4 }' |
+        sort -u)
+      [[ -n "$digest" ]] || continue
+      break
+    done
     [[ -n "$digest" ]] || continue
     [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
     [[ -z "$published" || "$published" == "$digest" ]] || continue
