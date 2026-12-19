@@ -58,7 +58,9 @@ elif cmd == "push":
     meta = state["local"].get(ref) or state["local"]["user:local"]
     state["configs"][ref] = meta["id"]
 elif cmd == "buildx" and len(argv) > 2 and argv[1:3] == ["imagetools", "inspect"]:
-    ref = argv[-1]
+    ref = argv[argv.index("inspect") + 1]
+    if ref in ("--raw", "--format"):
+        raise SystemExit(1)
     if "--raw" in argv:
         digest = None
         if ref in state["configs"]:
@@ -203,6 +205,23 @@ def test_refuses_registry_errors(toolkit):
     })
     assert result.returncode != 0
     assert "refusing publication" in result.stderr.lower()
+
+
+def test_reuses_existing_immutable_tag_when_config_matches(toolkit):
+    sha = "1" * 40
+    repo = "ghcr.io/hyperme-sh/user-service/runtime"
+    immutable = f"{repo}:sha-{sha}"
+    manifest = "sha256:" + "e" * 64
+    result = run(toolkit, state_overrides={
+        "manifests": [immutable],
+        "configs": {immutable: "sha256:" + "a" * 64},
+        "manifest_digests": {immutable: manifest},
+    })
+    assert result.returncode == 0, result.stderr
+    assert f"sha-{sha}: digest: {manifest}" in result.stdout
+    state = json.loads((toolkit[1]).read_text())
+    assert immutable in state["local"]
+    assert not any(p.endswith(f":sha-{sha}") for p in state["pushes"])
 
 
 def test_refuses_immutable_tag_with_different_config(toolkit):

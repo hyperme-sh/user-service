@@ -69,6 +69,12 @@ publish_immutable() {
         echo "Immutable tag $IMMUTABLE_TAG exists with different image config; refusing to replace" >&2
         exit 1
       fi
+      docker tag "$LOCAL_IMAGE" "$IMMUTABLE_TAG"
+      manifest_digest=$(docker buildx imagetools inspect "$IMMUTABLE_TAG" --format '{{.Manifest.Digest}}')
+      [[ "$manifest_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+      # Push logs are absent when reusing an existing immutable tag; emit the line
+      # qualified-tag.sh parses from Actions job output.
+      printf 'time %s digest: %s size: 0\n' "sha-${REVISION}:" "$manifest_digest"
       ;;
     absent)
       docker tag "$LOCAL_IMAGE" "$IMMUTABLE_TAG"

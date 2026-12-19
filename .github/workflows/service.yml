@@ -82,8 +82,10 @@ jobs:
           repository="ghcr.io/${GITHUB_REPOSITORY,,}/runtime"
           bash scripts/publish-main-runtime-image.sh "$local_image" "$repository" "$GITHUB_SHA"
           image="${repository}:sha-${GITHUB_SHA}"
-          ref=$(docker image inspect "$image" --format '{{range .RepoDigests}}{{println .}}{{end}}' | awk -v repo="$repository@" 'index($0,repo)==1')
-          [[ "$ref" =~ @sha256:[a-f0-9]{64}$ ]]
+          docker tag "$local_image" "$image"
+          digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          ref="${repository}@${digest}"
           directory="$SERVICE_ARTIFACT_DIR"
           mkdir -p "$directory"
           python3 - "$ref" "$config" "$directory/runtime-image.json" <<'PYTHON'
@@ -93,6 +95,7 @@ jobs:
               repository=os.environ['GITHUB_REPOSITORY'], revision=os.environ['GITHUB_SHA'],
               run_id=int(os.environ['GITHUB_RUN_ID'])), sort_keys=True)+'\n')
           PYTHON
+          docker image rm "$image" >/dev/null 2>&1 || true
       - name: Verify flat tested artifact inventory
         run: python3 scripts/owner_artifact.py verify-delivery "$SERVICE_ARTIFACT_DIR"
       - name: Clean up qualification alias
