@@ -55,6 +55,42 @@ case "$2" in *stable_images*) echo "$ORIGINAL";; *) exec "{sys.executable}" "$@"
                    cwd=root, env=publish_env, check=True)
 
 
+def test_sha_qualification_tag_stays_unsuffixed_on_rerun(tmp_path):
+    sha = "3" * 40
+    digest = "sha256:" + "d" * 64
+    repository = "hyperme-sh/user-service"
+    run = {"head_sha": sha, "event": "push", "head_branch": "main", "path": ".github/workflows/service.yml",
+           "id": 20, "head_repository": {"full_name": repository}, "repository": {"full_name": repository}}
+    steps = [{"name": "Publish the qualified main runtime and record its digest", "conclusion": "success"}]
+    jobs = [{"name": "service", "id": 2, "run_attempt": 2, "conclusion": "success", "steps": steps}]
+    gh = tmp_path / "gh"
+    gh.write_text("""#!/bin/sh
+case "$*" in
+  *commits/refs/tags/v3.0.0*) echo "$SHA" ;;
+  *contents/*pyproject.toml*) printf '[project]\\nversion="3.0.0"\\n' ;;
+  *workflows/service.yml/runs*) echo "$RUNS" ;;
+  *jobs?filter=all*) echo "$JOBS" ;;
+  *attempts/*) echo success ;;
+  *jobs/2/logs*) printf 'time sha-%s: digest: %s size: 12\\n' "$SHA" "$DIGEST" ;;
+  *--help*) echo help ;;
+  *) exit 2 ;;
+esac
+""")
+    gh.chmod(0o700)
+    python = tmp_path / "python3"
+    python.write_text(f"""#!/bin/sh
+case "$2" in *stable_images*) echo "";; *) exec "{sys.executable}" "$@";; esac
+""")
+    python.chmod(0o700)
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+           "GITHUB_REPOSITORY": repository, "SHA": sha, "DIGEST": digest,
+           "RUNS": json.dumps([{"workflow_runs": [run]}]), "JOBS": json.dumps({"jobs": jobs})}
+    result = subprocess.run(["bash", "scripts/qualified-tag.sh", "v3.0.0"], cwd=root, env=env,
+                            capture_output=True, text=True, check=True)
+    assert result.stdout.split() == [sha, f"sha-{sha}", digest]
+
+
 def test_sha_prefixed_qualification_logs_are_preferred(tmp_path):
     sha = "2" * 40
     original = "sha256:" + "c" * 64

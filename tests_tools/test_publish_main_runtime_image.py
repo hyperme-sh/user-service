@@ -59,19 +59,23 @@ elif cmd == "push":
     state["configs"][ref] = meta["id"]
 elif cmd == "buildx" and len(argv) > 2 and argv[1:3] == ["imagetools", "inspect"]:
     ref = argv[-1]
+    if "--raw" in argv:
+        digest = None
+        if ref in state["configs"]:
+            digest = state["configs"][ref]
+        elif ref in state["local"]:
+            digest = state["local"][ref]["id"]
+        elif ref in state["manifests"]:
+            digest = state["local"].get("user:local", {}).get("id", "sha256:" + "c" * 64)
+        if not digest:
+            raise SystemExit(1)
+        print(json.dumps({"config": {"digest": digest}}))
+        raise SystemExit(0)
     fmt = argv[argv.index("--format") + 1] if "--format" in argv else ""
-    if "Config.Digest" not in fmt:
+    if "{{.Manifest.Digest}}" not in fmt:
         raise SystemExit(9)
-    digest = None
-    if ref in state["configs"]:
-        digest = state["configs"][ref]
-    elif ref in state["local"]:
-        digest = state["local"][ref]["id"]
-    elif ref in state["manifests"]:
-        digest = state["local"].get("user:local", {}).get("id", "sha256:" + "c" * 64)
-    if not digest:
-        raise SystemExit(1)
-    print(digest)
+    manifest = state.get("manifest_digests", {}).get(ref, "sha256:" + "b" * 64)
+    print(manifest)
 else:
     raise SystemExit(3)
 json.dump(state, open(state_path, "w"))
@@ -91,6 +95,7 @@ def toolkit(tmp_path):
         "login": 0,
         "main_sha": "1" * 40,
         "manifest_errors": {},
+        "manifest_digests": {},
     }
     state_path = tmp_path / "state.json"
     state_path.write_text(json.dumps(state))
@@ -137,6 +142,7 @@ def run(toolkit, extra_env=None, state_overrides=None):
         "login": 0,
         "main_sha": sha,
         "manifest_errors": {},
+        "manifest_digests": {},
     }
     if state_overrides:
         state.update(state_overrides)

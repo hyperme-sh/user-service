@@ -38,7 +38,7 @@ for QUALIFICATION_RUN in $runs; do
     digest=
     for tag_prefix in sha test; do
       qualified_tag="${tag_prefix}-${tag_sha}"
-      if [[ "$qualification_attempt" != 1 ]]; then
+      if [[ "$tag_prefix" == test && "$qualification_attempt" != 1 ]]; then
         qualified_tag="$qualified_tag-$QUALIFICATION_RUN-$qualification_attempt"
       fi
       digest=$(gh api "${log_options[@]}" "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" |

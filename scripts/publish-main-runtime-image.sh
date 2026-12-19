@@ -31,7 +31,15 @@ LOCAL_CONFIG=$(docker image inspect "$LOCAL_IMAGE" --format '{{.Id}}')
 printf '%s' "${GH_TOKEN:?}" | docker login ghcr.io -u "${GITHUB_ACTOR:?}" --password-stdin >/dev/null
 
 registry_config_digest() {
-  docker buildx imagetools inspect "$1" --format '{{.Manifest.Config.Digest}}'
+  local config
+  config=$(docker buildx imagetools inspect "$1" --raw | python3 -c 'import json, sys
+doc = json.load(sys.stdin)
+digest = doc.get("config", {}).get("digest")
+if not isinstance(digest, str):
+    sys.exit("Remote manifest has no config digest")
+print(digest)')
+  [[ "$config" =~ ^sha256:[a-f0-9]{64}$ ]]
+  printf '%s' "$config"
 }
 
 manifest_lookup_status() {
