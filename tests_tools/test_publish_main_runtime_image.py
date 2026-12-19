@@ -233,7 +233,11 @@ def test_reuses_existing_immutable_tag_when_config_matches(toolkit):
     })
     assert result.returncode == 0, result.stderr
     assert result.digest_path.read_text().strip() == manifest
-    assert f"sha-{sha}: digest: {manifest}" in result.stdout
+    assert result.stdout.strip() == f"sha-{sha}: digest: {manifest} size: 0"
+    gh_log_line = f"2025-01-01T12:00:00.0000000Z {result.stdout.strip()}"
+    qualified = f"sha-{sha}:"
+    fields = gh_log_line.split()
+    assert fields[1] == qualified and fields[2] == "digest:" and fields[3] == manifest
     state = json.loads((toolkit[1]).read_text())
     assert immutable in state["local"]
     assert not any(p.endswith(f":sha-{sha}") for p in state["pushes"])

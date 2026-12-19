@@ -71,7 +71,7 @@ case "$*" in
   *workflows/service.yml/runs*) echo "$RUNS" ;;
   *jobs?filter=all*) echo "$JOBS" ;;
   *attempts/*) echo success ;;
-  *jobs/2/logs*) printf 'time sha-%s: digest: %s size: 12\\n' "$SHA" "$DIGEST" ;;
+  *jobs/2/logs*) printf '2025-01-01T12:00:00.0000000Z sha-%s: digest: %s size: 12\\n' "$SHA" "$DIGEST" ;;
   *--help*) echo help ;;
   *) exit 2 ;;
 esac
@@ -107,7 +107,7 @@ case "$*" in
   *workflows/service.yml/runs*) echo "$RUNS" ;;
   *jobs?filter=all*) echo "$JOBS" ;;
   *attempts/*) echo success ;;
-  *jobs/1/logs*) printf 'time sha-%s: digest: %s size: 12\\n' "$SHA" "$ORIGINAL" ;;
+  *jobs/1/logs*) printf '2025-01-01T12:00:00.0000000Z sha-%s: digest: %s size: 12\\n' "$SHA" "$ORIGINAL" ;;
   *--help*) echo help ;;
   *) exit 2 ;;
 esac

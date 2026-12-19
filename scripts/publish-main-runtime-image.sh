@@ -90,7 +90,7 @@ publish_immutable() {
       IMMUTABLE_MANIFEST_DIGEST=$(registry_manifest_digest "$IMMUTABLE_TAG")
       # Push logs are absent when reusing an existing immutable tag; emit the line
       # qualified-tag.sh parses from Actions job output.
-      printf 'time %s digest: %s size: 0\n' "sha-${REVISION}:" "$IMMUTABLE_MANIFEST_DIGEST"
+      printf '%s digest: %s size: 0\n' "sha-${REVISION}:" "$IMMUTABLE_MANIFEST_DIGEST"
       ;;
     absent)
       docker tag "$LOCAL_IMAGE" "$IMMUTABLE_TAG"
