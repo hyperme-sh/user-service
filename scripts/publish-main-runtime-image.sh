@@ -10,6 +10,7 @@ REVISION="${3:?40-character source revision required}"
 [[ "$REPOSITORY" =~ ^ghcr\.io/[^/]+/[^/]+/runtime$ ]]
 
 manifest_err=
+IMMUTABLE_MANIFEST_DIGEST=
 cleanup() {
   docker image rm "$LATEST_TAG" >/dev/null 2>&1 || true
   rm -rf -- "$DOCKER_CONFIG"
@@ -59,6 +60,22 @@ manifest_lookup_status() {
   exit 1
 }
 
+registry_manifest_digest() {
+  local digest
+  digest=$(docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}')
+  [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+  printf '%s' "$digest"
+}
+
+write_digest_output() {
+  [[ -n "${DIGEST_OUTPUT_FILE:-}" ]] || return 0
+  [[ "$IMMUTABLE_MANIFEST_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+    echo 'Qualified immutable manifest digest is missing' >&2
+    exit 1
+  }
+  printf '%s\n' "$IMMUTABLE_MANIFEST_DIGEST" >"$DIGEST_OUTPUT_FILE"
+}
+
 publish_immutable() {
   local status
   status=$(manifest_lookup_status "$IMMUTABLE_TAG")
@@ -70,16 +87,16 @@ publish_immutable() {
         exit 1
       fi
       docker tag "$LOCAL_IMAGE" "$IMMUTABLE_TAG"
-      manifest_digest=$(docker buildx imagetools inspect "$IMMUTABLE_TAG" --format '{{.Manifest.Digest}}')
-      [[ "$manifest_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+      IMMUTABLE_MANIFEST_DIGEST=$(registry_manifest_digest "$IMMUTABLE_TAG")
       # Push logs are absent when reusing an existing immutable tag; emit the line
       # qualified-tag.sh parses from Actions job output.
-      printf 'time %s digest: %s size: 0\n' "sha-${REVISION}:" "$manifest_digest"
+      printf 'time %s digest: %s size: 0\n' "sha-${REVISION}:" "$IMMUTABLE_MANIFEST_DIGEST"
       ;;
     absent)
       docker tag "$LOCAL_IMAGE" "$IMMUTABLE_TAG"
       bash "$(dirname "$0")/push-qualified-image.sh" "$IMMUTABLE_TAG"
       test "$(docker image inspect "$IMMUTABLE_TAG" --format '{{.Id}}')" = "$LOCAL_CONFIG"
+      IMMUTABLE_MANIFEST_DIGEST=$(registry_manifest_digest "$IMMUTABLE_TAG")
       ;;
     *)
       echo "Unexpected manifest lookup status for $IMMUTABLE_TAG" >&2
@@ -89,6 +106,7 @@ publish_immutable() {
 }
 
 publish_immutable
+write_digest_output
 
 if [[ "${GITHUB_EVENT_NAME:-push}" != push || "${GITHUB_REF:-}" != refs/heads/main ]]; then
   exit 0

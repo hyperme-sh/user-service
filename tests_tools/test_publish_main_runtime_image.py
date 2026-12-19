@@ -57,6 +57,8 @@ elif cmd == "push":
     state["manifests"].append(ref)
     meta = state["local"].get(ref) or state["local"]["user:local"]
     state["configs"][ref] = meta["id"]
+    state.setdefault("manifest_digests", {})[ref] = state.get("manifest_digests", {}).get(
+        ref, "sha256:" + "b" * 64)
 elif cmd == "buildx" and len(argv) > 2 and argv[1:3] == ["imagetools", "inspect"]:
     ref = argv[argv.index("inspect") + 1]
     if ref in ("--raw", "--format"):
@@ -126,7 +128,7 @@ esac
     return tmp_path, state_path
 
 
-def run(toolkit, extra_env=None, state_overrides=None):
+def run(toolkit, extra_env=None, state_overrides=None, digest_output=None):
     tmp_path, state_path = toolkit
     sha = "1" * 40
     state = {
@@ -167,9 +169,11 @@ def run(toolkit, extra_env=None, state_overrides=None):
         "GITHUB_REF": "refs/heads/main",
         "RUNNER_TEMP": str(tmp_path),
     }
+    digest_path = digest_output or (tmp_path / "immutable-manifest.digest")
+    env["DIGEST_OUTPUT_FILE"] = str(digest_path)
     if extra_env:
         env.update(extra_env)
-    return subprocess.run(
+    result = subprocess.run(
         ["bash", str(tmp_path / "scripts/publish-main-runtime-image.sh"),
          "user:local", "ghcr.io/hyperme-sh/user-service/runtime", sha],
         cwd=tmp_path,
@@ -177,16 +181,26 @@ def run(toolkit, extra_env=None, state_overrides=None):
         capture_output=True,
         text=True,
     )
+    result.digest_path = digest_path
+    return result
 
 
 def test_publishes_immutable_and_latest_when_main_matches(toolkit):
     result = run(toolkit)
     assert result.returncode == 0, result.stderr
+    digest = result.digest_path.read_text().strip()
+    assert digest == "sha256:" + "b" * 64
     state = json.loads((toolkit[1]).read_text())
     repo = "ghcr.io/hyperme-sh/user-service/runtime"
     sha = "1" * 40
     assert state["pushes"] == [f"{repo}:sha-{sha}", f"{repo}:latest"]
     assert state["pulls"] == [f"{repo}:latest"]
+
+
+def test_writes_digest_when_latest_is_skipped(toolkit):
+    result = run(toolkit, state_overrides={"main_sha": "2" * 40})
+    assert result.returncode == 0, result.stderr
+    assert result.digest_path.read_text().strip() == "sha256:" + "b" * 64
 
 
 def test_skips_latest_when_main_advanced(toolkit):
@@ -218,6 +232,7 @@ def test_reuses_existing_immutable_tag_when_config_matches(toolkit):
         "manifest_digests": {immutable: manifest},
     })
     assert result.returncode == 0, result.stderr
+    assert result.digest_path.read_text().strip() == manifest
     assert f"sha-{sha}: digest: {manifest}" in result.stdout
     state = json.loads((toolkit[1]).read_text())
     assert immutable in state["local"]

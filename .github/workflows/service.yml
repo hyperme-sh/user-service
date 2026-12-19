@@ -80,11 +80,14 @@ jobs:
           local_image="user-service:ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           config=$(docker image inspect "$local_image" --format '{{.Id}}')
           repository="ghcr.io/${GITHUB_REPOSITORY,,}/runtime"
+          digest_file=$(mktemp "$RUNNER_TEMP/user-runtime-digest.XXXXXX")
+          export DIGEST_OUTPUT_FILE="$digest_file"
           bash scripts/publish-main-runtime-image.sh "$local_image" "$repository" "$GITHUB_SHA"
+          digest=$(<"$digest_file")
+          rm -f -- "$digest_file"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
           image="${repository}:sha-${GITHUB_SHA}"
           docker tag "$local_image" "$image"
-          digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
           ref="${repository}@${digest}"
           directory="$SERVICE_ARTIFACT_DIR"
           mkdir -p "$directory"
