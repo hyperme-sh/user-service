@@ -159,10 +159,10 @@ financial or provider acceptance.
 
 Prepare these operator-owned inputs before including the overlay:
 
-- `ACCOUNT_CLOSURE_IMAGE`: an explicit tag or moving TEST channel in the approved
+- `ACCOUNT_CLOSURE_IMAGE`: an explicit tag or the moving `latest` channel in the approved
   `ghcr.io/hyperme-sh/user-service`, `ghcr.io/hyperme-sh/user-service/runtime`, or
   `acrfybercg47.azurecr.io/user-service` repository (for example,
-  `ghcr.io/hyperme-sh/user-service/runtime:test`). The configured reference is
+  `ghcr.io/hyperme-sh/user-service/runtime:latest` or `runtime:sha-<revision>`). The configured reference is
   preserved; startup does not resolve or pin it to a digest. Missing tags, digest
   references, credentials and other repositories fail closed. Downloaded package
   hashes remain part of artifact verification.

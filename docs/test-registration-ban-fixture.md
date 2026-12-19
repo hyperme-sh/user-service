@@ -27,7 +27,7 @@ group and ban IDs. A retry verifies the same binding and original active ban.
 A lifted ban or changed binding prevents setup and requires owner attention.
 
 After merge, the existing User main build publishes the qualified
-`ghcr.io/hyperme-sh/user-service/runtime:test` image. The owner adopts that
+`ghcr.io/hyperme-sh/user-service/runtime:latest` image. The owner adopts that
 runtime through the normal TEST convergence before activating credentials and
 installing the fixture. The immutable build revision and digest identify the
 artifact used by the owner job. Keep fixture credentials disabled if reverting
