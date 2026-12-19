@@ -1,9 +1,9 @@
 # Releasing user-service
 
-Releases for this service are container images, tagged with channel or version tags only. There is no Python package, wheel, or prepared-snapshot distribution.
+Releases for this service are container images with immutable revision tags, a moving `latest` tag on `main`, and authorized stable version tags. There is no Python package, wheel, or prepared-snapshot distribution.
 
-- TEST uses the `:test` channel tag.
-- Production uses a version tag, and the `:prod` channel tag as the moving alias. The publisher verifies the version tag against the qualified digest.
+- Each successful `main` push publishes `runtime:sha-<git-revision>` and advances `runtime:latest` when that revision is still the tip of `main`.
+- Production/stable uses an explicit `vMAJOR.MINOR.PATCH` Git tag and matching `runtime:<version>` image after qualification and compatibility checks.
 
 Public container publication and the remaining Apache repositories are tracked in [FyberLabs/infra#993](https://github.com/FyberLabs/infra/issues/993).
 
