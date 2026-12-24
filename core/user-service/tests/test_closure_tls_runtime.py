@@ -48,9 +48,10 @@ def certificates(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("repository", ["ghcr.io/hyperme-sh/user-service",
     "ghcr.io/hyperme-sh/user-service/runtime",
-    "acrfybercg47.azurecr.io/user-service"])
+    "fixtureacr.azurecr.io/user-service"])
 async def test_real_tls_proxy_private_intake_and_denial_with_trust_failure(private, certificates, monkeypatch, repository):
     _, private_app, subject, lookups, validated = private
+    monkeypatch.setenv("ACR_NAME", "fixtureacr")
     monkeypatch.setenv("ACCOUNT_CLOSURE_IMAGE", repository + ":test")
     # The private fixture stubs native JWT validation and provider responses.
     # This replaces only its global HTTP factory so forwarding uses real TLS;
@@ -158,8 +159,9 @@ async def test_private_startup_failure_is_sanitized(monkeypatch):
 
 @pytest.mark.parametrize("repository", ["ghcr.io/hyperme-sh/user-service",
     "ghcr.io/hyperme-sh/user-service/runtime",
-    "acrfybercg47.azurecr.io/user-service"])
+    "fixtureacr.azurecr.io/user-service"])
 def test_private_runtime_accepts_deployment_owner_channel(monkeypatch, repository):
+    monkeypatch.setenv("ACR_NAME", "fixtureacr")
     monkeypatch.setenv("ACCOUNT_CLOSURE_IMAGE", repository + ":test")
     assert closure_runtime.check_image() == repository + ":test"
 
@@ -168,13 +170,14 @@ def test_private_runtime_accepts_deployment_owner_channel(monkeypatch, repositor
     "ghcr.io/hyperme-sh/user-service/runtime",
     "ghcr.io/hyperme-sh/user-service/runtime/other@sha256:" + "a" * 64,
     "ghcr.io/hyperme-sh/user-service:test@sha256:" + "a" * 64, "ghcr.io/hyperme-sh/other@sha256:" + "a" * 64,
-    "acrfybercg47.azurecr.io/user-service@sha256:" + "a" * 64,
-    "acrfybercg47.azurecr.io/other@sha256:" + "a" * 64,
+    "fixtureacr.azurecr.io/user-service@sha256:" + "a" * 64,
+    "fixtureacr.azurecr.io/other@sha256:" + "a" * 64,
     "other.azurecr.io/user-service@sha256:" + "a" * 64,
-    "acrfybercg47.azurecr.io.evil.invalid/user-service@sha256:" + "a" * 64,
-    "acrfybercg47.azurecr.io/user-service@sha256:" + "A" * 64,
-    "acrfybercg47.azurecr.io/user-service@sha256:" + "a" * 63])
+    "fixtureacr.azurecr.io.evil.invalid/user-service@sha256:" + "a" * 64,
+    "fixtureacr.azurecr.io/user-service@sha256:" + "A" * 64,
+    "fixtureacr.azurecr.io/user-service@sha256:" + "a" * 63])
 def test_private_runtime_refuses_unqualified_owner_images(monkeypatch, image):
+    monkeypatch.setenv("ACR_NAME", "fixtureacr")
     monkeypatch.setenv("ACCOUNT_CLOSURE_IMAGE", image)
     with pytest.raises(WorkerUnavailable):
         closure_runtime.check_image()

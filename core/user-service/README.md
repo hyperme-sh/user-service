@@ -147,7 +147,7 @@ this change. Public application CRUD grants remain owned by its deployment.
 `account-closure` profile. It is not included by the default VM wrapper. It
 prepares separate authority and polling containers using the same reviewed
 `ghcr.io/hyperme-sh/user-service@sha256:...` or the existing deployment registry's
-`acrfybercg47.azurecr.io/user-service@sha256:...` image. The runtime entrypoint
+`${ACR_NAME}.azurecr.io/user-service@sha256:...` image. Set `ACR_NAME` in the runtime environment for Azure images. The runtime entrypoint
 requires an exact owner repository and a lowercase SHA256 digest; tags and other
 registries/repositories are rejected. Deployments must verify the selected image's
 reviewed source and artifact provenance. Both containers run as UID/GID 65532 with a read-only
@@ -161,7 +161,7 @@ Prepare these operator-owned inputs before including the overlay:
 
 - `ACCOUNT_CLOSURE_IMAGE`: an explicit tag or the moving `latest` channel in the approved
   `ghcr.io/hyperme-sh/user-service`, `ghcr.io/hyperme-sh/user-service/runtime`, or
-  `acrfybercg47.azurecr.io/user-service` repository (for example,
+  `${ACR_NAME}.azurecr.io/user-service` repository (for example,
   `ghcr.io/hyperme-sh/user-service/runtime:latest` or `runtime:sha-<revision>`). The configured reference is
   preserved; startup does not resolve or pin it to a digest. Missing tags, digest
   references, credentials and other repositories fail closed. Downloaded package

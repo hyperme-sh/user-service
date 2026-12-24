@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import re
 import ssl
 import stat
 import sys
@@ -19,13 +20,16 @@ from user_service.service_channels import reference
 IMAGE_REPOSITORIES = (
     "ghcr.io/hyperme-sh/user-service",
     "ghcr.io/hyperme-sh/user-service/runtime",
-    "acrfybercg47.azurecr.io/user-service",
 )
 
 
 def check_image():
     image = os.environ.get("ACCOUNT_CLOSURE_IMAGE", "")
-    for repository in IMAGE_REPOSITORIES:
+    repositories = IMAGE_REPOSITORIES
+    registry = os.environ.get("ACR_NAME", "")
+    if re.fullmatch("[a-z0-9]{5,50}", registry):
+        repositories += (f"{registry}.azurecr.io/user-service",)
+    for repository in repositories:
         try:
             return reference(image, repository)
         except ValueError:

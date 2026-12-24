@@ -17,7 +17,7 @@ import sys
 
 command = Path(sys.argv[0]).name
 args = sys.argv[1:]
-server = "acrfybercg47.azurecr.io"
+server = "fixtureacr.azurecr.io"
 endpoint = f"https://{server}"
 repository = "user-service"
 digest = os.environ["DIGEST"]
@@ -91,6 +91,7 @@ def test_publisher_verifies_registry_digests(tmp_path, mismatch):
         "GITHUB_STEP_SUMMARY": str(summary),
         "DIGEST": "sha256:" + "a" * 64,
         "VERSION_TAG": "v1.2.3",
+        "ACR_NAME": "fixtureacr",
         "ACR_TENANT": "test-tenant",
         "GH_TOKEN": "test-gh-token",
         "GITHUB_ACTOR": "test-actor",
@@ -107,4 +108,4 @@ def test_publisher_verifies_registry_digests(tmp_path, mismatch):
     if mismatch:
         assert not summary.exists()
     else:
-        assert "Verified acrfybercg47.azurecr.io/user-service:v1.2.3" in summary.read_text()
+        assert "Verified fixtureacr.azurecr.io/user-service:v1.2.3" in summary.read_text()
