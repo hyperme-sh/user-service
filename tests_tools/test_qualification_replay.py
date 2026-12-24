@@ -45,15 +45,6 @@ case "$2" in *stable_images*) echo "$ORIGINAL";; *) exec "{sys.executable}" "$@"
                             capture_output=True, text=True, check=True)
     assert result.stdout.split() == [sha, f"test-{sha}", original]
 
-    # Exercise the checkout-free publisher with exactly the resolver's outputs.
-    publish = (root / ".github/workflows/publish-stable-runtime.yml").read_text().split("\n  publish:\n")[1]
-    preflight = publish.split("run: |\n", 1)[1].split("          authfile=", 1)[0]
-    revision, immutable_tag, qualified_digest = result.stdout.split()
-    publish_env = {**env, "VERSION": "v1.2.3", "tag_sha": revision, "qualified_tag": immutable_tag,
-                   "digest": qualified_digest, "RUNNER_TEMP": str(tmp_path)}
-    subprocess.run(["bash", "-c", preflight + '[[ -d "$DOCKER_CONFIG" && "$DOCKER_CONFIG" == "$RUNNER_TEMP"/owner-stable-registry.* ]]'],
-                   cwd=root, env=publish_env, check=True)
-
 
 def test_sha_qualification_tag_stays_unsuffixed_on_rerun(tmp_path):
     sha = "3" * 40
@@ -127,15 +118,11 @@ case "$2" in *stable_images*) echo "";; *) exec "{sys.executable}" "$@";; esac
     assert result.stdout.split() == [sha, f"sha-{sha}", original]
 
 
-def test_publication_jobs_only_use_verified_qualification_outputs():
+def test_publisher_only_receives_the_run_artifact():
     workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
-    for filename in ("publish-azure-runtime.yml", "publish-stable-runtime.yml"):
-        qualify, publish = (workflows / filename).read_text().split("\n  publish:\n")
-        assert "scripts/qualified-tag.sh" in qualify
-        assert "id-token: write" not in qualify
-        assert "packages: write" not in qualify
-        assert "environment:" not in qualify
-        assert "needs: qualify" in publish
-        assert "needs.qualify.outputs.digest" in publish
-        assert "actions/checkout" not in publish
-        assert "scripts/" not in publish
+    build, publish = (workflows / "service.yml").read_text().split("\n  publish:\n")
+    assert "id-token: write" not in build
+    assert "packages: write" not in build
+    assert "docker image save" in build
+    assert "uses: ./.github/workflows/publish-azure-runtime.yml" in publish
+    assert "outputs.artifact" in publish

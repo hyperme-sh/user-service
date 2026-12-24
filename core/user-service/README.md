@@ -145,12 +145,10 @@ this change. Public application CRUD grants remain owned by its deployment.
 
 `compose.account-closure.yaml` is an explicit opt-in overlay with an
 `account-closure` profile. It is not included by the default VM wrapper. It
-prepares separate authority and polling containers using the same reviewed
-`ghcr.io/hyperme-sh/user-service@sha256:...` or the existing deployment registry's
-`${ACR_NAME}.azurecr.io/user-service@sha256:...` image. Set `ACR_NAME` in the runtime environment for Azure images. The runtime entrypoint
-requires an exact owner repository and a lowercase SHA256 digest; tags and other
-registries/repositories are rejected. Deployments must verify the selected image's
-reviewed source and artifact provenance. Both containers run as UID/GID 65532 with a read-only
+prepares separate authority and polling containers from the same tagged image.
+Use `ghcr.io/hyperme-sh/user-service:vX.Y.Z` or
+`${ACR_NAME}.azurecr.io/user-service:vX.Y.Z`. Set `ACR_NAME` in the runtime
+environment for Azure images. Both containers run as UID/GID 65532 with a read-only
 filesystem, no capabilities, no privilege escalation and bounded memory/PIDs.
 They publish no host port. The authority waits for healthy PostgreSQL and
 successful migrations; the worker waits for authenticated TLS readiness, which
@@ -159,13 +157,10 @@ financial or provider acceptance.
 
 Prepare these operator-owned inputs before including the overlay:
 
-- `ACCOUNT_CLOSURE_IMAGE`: an explicit tag or the moving `latest` channel in the approved
-  `ghcr.io/hyperme-sh/user-service`, `ghcr.io/hyperme-sh/user-service/runtime`, or
-  `${ACR_NAME}.azurecr.io/user-service` repository (for example,
-  `ghcr.io/hyperme-sh/user-service/runtime:latest` or `runtime:sha-<revision>`). The configured reference is
-  preserved; startup does not resolve or pin it to a digest. Missing tags, digest
-  references, credentials and other repositories fail closed. Downloaded package
-  hashes remain part of artifact verification.
+- `ACCOUNT_CLOSURE_IMAGE`: use an explicit version or the moving `latest` channel,
+  for example `ghcr.io/hyperme-sh/user-service:latest`. Main no longer publishes
+  to the nested `/runtime` repository or creates revision aliases. Startup checks
+  the configured tag and rejects digest references and unapproved repositories.
 - `ACCOUNT_CLOSURE_PRIVATE_ENV_FILE`: a restricted file based on
   `examples/account-closure.private.env.example`, containing only private
   authority/worker configuration. The worker DSN must use the reviewed role;

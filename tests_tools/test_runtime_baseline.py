@@ -52,13 +52,14 @@ esac
         self.assertIsNone(policy.prior_release([{"tag_name": "v0.2.0"}], "v1.0.0"))
 
 
-    def test_stable_publication_uses_the_verified_tag_snapshot(self):
+    def test_publication_verifies_registry_manifests(self):
         root = Path(__file__).resolve().parents[1]
-        workflow = (root / ".github/workflows/publish-stable-runtime.yml").read_text()
-        assert 'snapshot_image "$repository:$qualified_tag" "$digest" "$qualified_snapshot"' in workflow
-        assert '"dir:$qualified_snapshot" "docker://$target"' in workflow
-        assert 'sha256sum --check --status' in workflow
-        assert '$repository@$' not in workflow
+        workflow = (root / ".github/workflows/publish-azure-runtime.yml").read_text()
+        assert 'digest "$acr:$version"' in workflow
+        assert 'digest "$repo:latest"' in workflow
+        assert '--preserve-digests' in workflow
+        assert 'actions/checkout@' not in workflow
+
 
 if __name__ == "__main__":
     unittest.main()

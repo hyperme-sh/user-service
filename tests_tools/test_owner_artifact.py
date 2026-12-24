@@ -139,7 +139,11 @@ def test_pr_and_main_retention_separate_qualification_from_delivery():
         assert 'qualified="$OWNER_QUALIFICATION_DIR"' in workflow
         assert 'qualified="$SERVICE_ARTIFACT_DIR/qualification"' not in workflow
         assert 'Remove job-local qualification output' in workflow
-        assert 'upload-artifact' not in workflow
+        if name == "preparation":
+            assert "upload-artifact" not in workflow
+        else:
+            assert workflow.count("upload-artifact") == 1
+            assert "path: ${{ steps.runtime_export.outputs.dir }}/runtime.tar" in workflow
         assert 'verify-delivery "$SERVICE_ARTIFACT_DIR"' in workflow
         assert '- name: Retain validated owner artifacts' not in workflow
         assert 'name: tested-dist' not in workflow
