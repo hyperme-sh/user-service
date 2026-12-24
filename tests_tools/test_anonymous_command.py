@@ -44,7 +44,15 @@ def test_ci_never_reintroduces_private_dependency_authentication():
         workflow = (ROOT / '.github/workflows' / (name + '.yml')).read_text()
         assert 'create-github-app-token' not in workflow
         assert 'DEPENDENCY_READ_TOKEN:' not in workflow
-        assert 'upload-artifact' not in workflow
+        if name == "service":
+            assert workflow.count("upload-artifact@") == 1
+            upload = workflow.split("upload-artifact@", 1)[1].split("      - ", 1)[0]
+            assert [line.strip() for line in upload.splitlines() if "path:" in line] == [
+                "path: ${{ steps.runtime_export.outputs.dir }}/runtime.tar"
+            ]
+            assert "retention-days: 1" in upload
+        else:
+            assert "upload-artifact" not in workflow
         assert 'enable-cache: false' in workflow
         assert 'bash scripts/anonymous-command.sh' in workflow
     for name in ('service', 'preparation'):
