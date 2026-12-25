@@ -336,3 +336,5 @@ CI qualifies the current build. Historical registry image reviews have been reti
 Container builds and CI select images by version or channel tag. CI checks
 Dockerfiles, Compose files, and workflow image declarations for digest selectors.
 A resolved digest may be recorded as provenance.
+
+See [staged Plane startup](docs/features/plane-startup.md) for TEST availability and limitations.
