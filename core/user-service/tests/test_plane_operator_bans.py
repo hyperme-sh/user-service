@@ -66,6 +66,7 @@ def test_staged_refuses_ambiguous_writes(staged, monkeypatch):
         response = client.post(PATH, json=body)
         assert response.status_code == expected and "private" not in response.text
     assert len(seen) == 8
+    assert client.post(PATH + "/not-a-uuid/lift", json={"reason": "done"}).status_code == 422
     assert client.post(PATH, json=dict(body, actor="other")).status_code == 422
     assert client.post(PATH, json=dict(body, email="operator@example.org")).status_code == 503
     monkeypatch.setenv("PLANE_USER_BAN_WRITE_TOKEN", "lookup-test")

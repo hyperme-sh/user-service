@@ -67,19 +67,23 @@ def credentials(request):
     return tenant, match[1]
 
 
-async def send(tenant, session, payload, suffix):
+async def send(tenant, session, payload, ban_id: UUID | None):
     token = os.getenv("PLANE_USER_BAN_WRITE_TOKEN", "").strip()
     url = httpx.URL((os.getenv("HYPERMESH_PLANE_URL") or os.getenv("PLANE_SERVICE_URL") or "").strip())
     if (not token or token in (session, os.getenv("PLANE_USER_BANS_TOKEN", "").strip())
             or url.scheme != "https" or not url.host or url.userinfo or url.path != "/"
             or url.query or url.fragment):
         raise ValueError()
+    path = "/api/v1/hypermesh/internal/user/bans"
+    if ban_id is not None:
+        path += f"/{UUID(int=ban_id.int)}/lift"
+    endpoint = url.copy_with(path=path)
     headers = {"Authorization": "Bearer " + token, "X-Operator-Session": session,
                "X-Tenant-ID": str(tenant), "Accept-Encoding": "identity"}
     async with asyncio.timeout(5), httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=5) as client:
-        async with client.stream("POST", url.join("/api/v1/hypermesh/internal/user/bans" + suffix),
+        async with client.stream("POST", endpoint,
                                  json=payload, headers=headers) as reply:
-            if reply.status_code in (403, 404 if suffix else 409):
+            if reply.status_code in (403, 404 if ban_id else 409):
                 raise HTTPException(reply.status_code, "Ban change refused", headers=NO_STORE)
             if reply.status_code != 200 or reply.headers.get("content-encoding", "identity") != "identity":
                 raise ValueError()
@@ -97,7 +101,7 @@ async def change(body, request, ban_id=None):
         raise HTTPException(503, "Ban notifications unavailable", headers=NO_STORE)
     payload = dict(body.model_dump(mode="json", exclude={"email"}), tenant_id=str(tenant))
     try:
-        row = await send(tenant, session, payload, f"/{ban_id}/lift" if ban_id else "")
+        row = await send(tenant, session, payload, ban_id)
         if row.tenant_id != tenant or not row.id.int or not row.subject_id.int:
             raise ValueError()
         if ban_id:
