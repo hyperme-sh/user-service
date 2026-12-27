@@ -89,3 +89,19 @@ hyperme.sh organization session and rechecks current membership through
 Plane for lease history. It returns person and tenant identity only.
 `POST /api/v1/authority/check` supports organization read and admin checks
 only within the signed organization. Billing context remains unavailable.
+
+## Existing TEST Host grants
+
+For the TEST issuer, Auth may request only the existing marketplace Host
+grant through the staged identity enrollment route. The session lookup
+rechecks the subject independently. Both call the [Plane membership
+contract](https://github.com/hyperme-sh/plane/pull/101) with a fresh request
+ID and a distinct service credential. Missing authority fails closed.
+The operator creates accounts and binds organizations. Neither request
+changes membership, approves registration or enrolls a device.
+
+The [TEST spec](https://github.com/hyperme-sh/spanopticon/pull/283) checks
+the existing owner, an unknown subject and the same owner again after grant
+confirmation. The caller uses the Auth identity credential. Only User and
+Plane share `PLANE_USER_HOST_SETUP_TOKEN`. See the
+[startup architecture](https://github.com/hyperme-sh/docs/blob/main/architecture/startup-consumers.md).
