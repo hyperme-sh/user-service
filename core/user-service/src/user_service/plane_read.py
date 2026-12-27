@@ -1,0 +1,43 @@
+"""Bounded, authenticated Plane reads for User predicates."""
+import asyncio
+import json
+import os
+
+from fastapi import HTTPException
+import httpx
+
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError()
+    return fields
+
+
+async def plane_read(query, caller, *, operation, token_env_var, unavailable):
+    origin = os.getenv("HYPERMESH_PLANE_URL") or os.getenv("PLANE_SERVICE_URL") or ""
+    token = os.getenv(token_env_var, "").strip()
+    try:
+        url = httpx.URL(origin.strip())
+        if (not token or caller == "Bearer " + token or url.scheme != "https"
+                or not url.host or url.userinfo or url.query or url.fragment or url.path != "/"):
+            raise ValueError()
+        headers = {"Authorization": "Bearer " + token, "X-Tenant-ID": query["tenant_id"],
+                   "Accept-Encoding": "identity"}
+        async with asyncio.timeout(3), httpx.AsyncClient(
+            trust_env=False, follow_redirects=False, timeout=3
+        ) as client:
+            async with client.stream("POST", url.join("/api/v1/hypermesh/internal/user/" + operation),
+                                     headers=headers, json=query) as reply:
+                if reply.status_code != 200 or reply.headers.get("content-encoding", "identity") != "identity":
+                    raise ValueError()
+                raw = bytearray()
+                async for chunk in reply.aiter_bytes(chunk_size=1024):
+                    if len(raw) + len(chunk) > 1024:
+                        raise ValueError()
+                    raw.extend(chunk)
+        return json.loads(raw, object_pairs_hook=unique_fields)
+    except (ValueError, TimeoutError, httpx.InvalidURL, httpx.HTTPError, RecursionError):
+        raise HTTPException(503, unavailable, headers=NO_STORE) from None

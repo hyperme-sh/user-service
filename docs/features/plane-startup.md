@@ -3,7 +3,7 @@
 Set `PLANE_STARTUP_MODE=staged` only for the TEST migration. The image
 starts without a database or background consumers. `GET /api/v1/health/`
 reports process liveness with `ready: false`. Version reporting remains
-available. Readiness and directory, membership and account operations return
+available. Readiness and directory, membership writes and account operations return
 HTTP 503 with no-store until their Plane contracts are available.
 No permission, identity or verification result is inferred from a failed call.
 Keep the setting absent on existing deployments.
@@ -105,3 +105,18 @@ the existing owner, an unknown subject and the same owner again after grant
 confirmation. The caller uses the Auth identity credential. Only User and
 Plane share `PLANE_USER_HOST_SETUP_TOKEN`. See the
 [startup architecture](https://github.com/hyperme-sh/docs/blob/main/architecture/startup-consumers.md).
+
+## Private ACL group membership
+
+For [HM-041](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md),
+both User modes serve `POST /api/v1/internal/acl/group-membership`.
+ACL supplies `ACL_MEMBERSHIP_LOOKUP_TOKEN` and one canonical `X-Tenant-ID`
+matching the body. User forwards the verified subject, tenant UUID and group
+UUID to [Plane #102](https://github.com/hyperme-sh/plane/pull/102) with
+a separate `PLANE_USER_MEMBERSHIP_TOKEN` over HTTPS using `HYPERMESH_PLANE_URL`
+or `PLANE_SERVICE_URL`. Only an explicit boolean is a decision. Plane errors
+return 503. No membership result is cached.
+
+Deploy only where Plane has the authoritative directory and current membership
+writes. An independent directory would make grants and revocations stale.
+This change does not switch directory writes or enable ACL traffic.

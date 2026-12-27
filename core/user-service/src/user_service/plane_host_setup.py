@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 import httpx
 from pydantic import BaseModel, ConfigDict
 
-from user_service.plane_host_bans import NO_STORE, unique_fields
+from user_service.plane_read import NO_STORE, unique_fields
 
 router = APIRouter(prefix="/identity")
 TENANT = "8f8e8d8c-7b6a-4a59-8c3d-2e1f0a9b8c7d"

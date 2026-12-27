@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
-from user_service.plane_host_bans import NO_STORE
+from user_service.plane_read import NO_STORE
 from user_service.plane_startup_owner import (
     ORGANIZATION, PERSON, PLANE, TENANT, Scope, configuration, membership,
     require_enabled, token, unavailable,

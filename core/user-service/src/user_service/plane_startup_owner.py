@@ -14,7 +14,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from user_service import key_facts
-from user_service.plane_host_bans import NO_STORE, unique_fields
+from user_service.plane_read import NO_STORE, unique_fields
 
 router = APIRouter()
 TENANT = "5554b4d4-13c6-56d8-82b5-8502cb6fa20f"
