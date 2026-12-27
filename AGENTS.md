@@ -18,5 +18,5 @@ Paths: installable service in `core/user-service`, operator-ban contract in `cor
 
 - Public API: `user_service.app:app` via `python -m user_service.main`. Schema migrations are not applied at startup.
 - `user-service` and `operator-ban-store` versions are defined in `core/user-service/pyproject.toml` and `release-policy.json`; do not bump or tag releases without owner authorization (see infra AGENTS.md).
-Main publishes the next stable Git patch and identical version and latest images in GHCR and ACR via the Infra publisher. Package versions remain independent. See [runtime publication](docs/releasing.md).
+Main publishes the next stable Git patch and version and latest images in GHCR and ACR via the Infra publisher. Package versions remain independent. See [runtime publication](docs/releasing.md).
 - Stay in this repository; cross-repo failures get an issue in the owning repo, not a local workaround.
