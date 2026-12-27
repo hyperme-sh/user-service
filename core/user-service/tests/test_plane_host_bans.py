@@ -77,3 +77,102 @@ def test_invalid_scope_and_credentials_stop_before_plane(staged, monkeypatch):
         monkeypatch.setenv("PLANE_USER_BANS_TOKEN", token)
         assert s.client.post(PATH, headers=s.headers, json=s.query).status_code == 503
     assert not s.seen
+
+
+REGISTRATION = PATH + "/bans"
+HOST_TENANT = "8f8e8d8c-7b6a-4a59-8c3d-2e1f0a9b8c7d"
+HOST_SUBJECT = "b5c6ec59-ffbd-5516-b65d-90fa3c14a7e1"
+
+
+@pytest.fixture
+def registration(monkeypatch):
+    for name in ("DATABASE_URL", "DATABASE_URL_FILE", "DATABASE_URL_SECRET_FILE",
+                 "HOST_IDENTITY_OWNER_TOKEN_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in {
+        "HYPERMESH_DEPLOYMENT_TIER": "test",
+        "KEYCLOAK_ISSUER": "https://auth.test.hyperme.sh/realms/controlplane",
+        "USER_SCOPED_AUTHORITY_REQUIRED": "1",
+        "HYPERMESH_PLANE_URL": "http://plane:8000",
+        "HOST_IDENTITY_OWNER_TOKEN": "a" * 64,
+        "PLANE_USER_BANS_TOKEN": "b" * 64,
+    }.items():
+        monkeypatch.setenv(name, value)
+    query = dict(version=1, operation="bans", request_id=str(uuid4()), tenant_id=HOST_TENANT,
+                 users=[str(uuid4()), HOST_SUBJECT], groups=[str(uuid4()), str(uuid4())], devices=[])
+    headers = {"Authorization": "Bearer " + "a" * 64, "X-Tenant-ID": HOST_TENANT}
+    seen, replies = [], []
+
+    def plane(request):
+        seen.append(request)
+        assert request.method == "POST"
+        assert request.url == "http://plane:8000/api/v1/hypermesh/internal/user/active-ban"
+        assert request.headers["Authorization"] == "Bearer " + "b" * 64
+        assert request.headers["X-Tenant-ID"] == HOST_TENANT
+        assert json.loads(request.content) == {
+            k: v for k, v in query.items() if k not in ("operation", "version")
+        }
+        return replies.pop(0)
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(plane), **kw))
+    with TestClient(create_app()) as client:
+        yield SimpleNamespace(client=client, query=query, headers=headers, replies=replies, seen=seen)
+
+
+@pytest.mark.parametrize("banned", [True, False])
+def test_registration_preserves_subjects_and_ban_decision(registration, banned):
+    from datetime import datetime
+
+    s = registration
+    if banned:
+        s.query["users"] = [HOST_SUBJECT, HOST_SUBJECT]
+    result = dict(request_id=s.query["request_id"], tenant_id=HOST_TENANT, banned=banned)
+    s.replies.append(httpx.Response(200, json=result))
+    reply = s.client.post(REGISTRATION, headers=s.headers, json=s.query)
+    assert reply.status_code == 200 and reply.headers["cache-control"] == "no-store"
+    facts = reply.json()
+    observed = facts.pop("observed_at")
+    assert datetime.fromisoformat(observed).utcoffset() is not None
+    assert facts == dict(result, version=1, operation="bans")
+    assert len(s.seen) == 1
+
+
+def test_registration_requires_exact_scope_and_credentials(registration, monkeypatch):
+    s = registration
+    for name, value in (
+        ("KEYCLOAK_ISSUER", "https://auth.hyperme.sh/realms/controlplane"),
+        ("HYPERMESH_DEPLOYMENT_TIER", "production"),
+        ("USER_SCOPED_AUTHORITY_REQUIRED", "0"),
+        ("PLANE_USER_BANS_TOKEN", "a" * 64),
+        ("HOST_IDENTITY_OWNER_TOKEN", ""),
+        ("HYPERMESH_PLANE_URL", "http://other:8000"),
+        ("HYPERMESH_PLANE_URL", "http://plane:8000/path"),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setenv(name, value)
+            assert s.client.post(REGISTRATION, headers=s.headers, json=s.query).status_code == 503
+    for name, value in s.headers.items():
+        duplicate = [*s.headers.items(), (name, value)]
+        assert s.client.post(REGISTRATION, headers=duplicate, json=s.query).status_code in (401, 403)
+    assert s.client.post(REGISTRATION, json=s.query).status_code == 401
+    for changes in (dict(tenant_id=str(uuid4())), dict(users=[str(uuid4())]), dict(groups=[]),
+                    dict(devices=[str(uuid4())]), dict(operation="member"), dict(version=True)):
+        assert s.client.post(REGISTRATION, headers=s.headers, json=s.query | changes).status_code in (403, 422)
+    assert not s.seen
+
+
+def test_registration_refuses_unbound_responses(registration):
+    s = registration
+    valid = dict(request_id=s.query["request_id"], tenant_id=HOST_TENANT, banned=False)
+    for reply in (httpx.Response(503), httpx.Response(200, json=dict(valid, request_id=str(uuid4()))),
+                  httpx.Response(200, json=dict(valid, banned=0))):
+        s.replies.append(reply)
+        assert s.client.post(REGISTRATION, headers=s.headers, json=s.query).status_code == 503
+    assert len(s.seen) == 3
+
+
+def test_standard_host_authority_remains_https_only(staged, monkeypatch):
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "http://plane:8000")
+    assert staged.client.post(PATH, headers=staged.headers, json=staged.query).status_code == 503
+    assert not staged.seen
