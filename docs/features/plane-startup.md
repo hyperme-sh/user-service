@@ -40,3 +40,42 @@ any change because staged mail and mail audit are unavailable. Listing and
 history still require the full service. Keep both tokens unset until the
 authority data, grants and private HTTPS path are ready. The
 [TEST spec](https://github.com/hyperme-sh/spanopticon/pull/254) remains draft.
+
+## TEST startup owner and renter keys
+
+For the [startup consumer scenario](https://github.com/hyperme-sh/docs/blob/main/architecture/startup-consumers.md),
+the staged process accepts only the v2 owner in tenant
+`5554b4d4-13c6-56d8-82b5-8502cb6fa20f`. Set `KEYCLOAK_ISSUER` to
+`https://auth.test.hyperme.sh/realms/controlplane`, enable
+`STARTUP_IDENTITY_ENABLED=1` and mount the same private mapping as Auth and
+[Plane](https://github.com/hyperme-sh/plane/issues/90) at
+`STARTUP_IDENTITY_CONFIG_FILE`. Set `HYPERMESH_PLANE_URL` or
+`PLANE_SERVICE_URL` to the private HTTPS origin or `http://plane:8000`
+inside TEST Compose.
+
+Each POST under `/api/v1/internal/startup/` takes the mapping SHA-256 in
+`mapping_sha256`. User checks the document before calling the corresponding
+Plane operation under `/api/v1/hypermesh/internal/user/startup/` with
+`PLANE_USER_STARTUP_TOKEN` and the isolated tenant header.
+
+| Operation | Bearer credential | Additional request fields |
+| --- | --- | --- |
+| `reconcile` | `USER_STARTUP_TOKEN` | None |
+| `status` | `USER_STARTUP_READ_TOKEN` or `USER_STARTUP_TOKEN` | None |
+| `bind` | `AUTH_IDENTITY_OWNER_TOKEN` | `subject` |
+| `scope` | `USER_STARTUP_READ_TOKEN` | `subject`, `tenant_id`, `organization_id` |
+
+Use distinct credentials. Each startup token supports a `_FILE` setting
+that takes precedence over its environment value. The mapping and these
+mounts must be single-link files owned by the runtime account with mode
+0400 or 0600. Auth can bind only the declared broker UUID. A mismatched
+person, subject, organization or mapping cannot authorize a session.
+
+Plane sends its separate `API_KEYS_AUTHORITY_TOKEN_FILE` credential
+(64 lowercase hexadecimal characters in a private file) and `X-Tenant-ID`
+to `POST /api/v1/internal/key-authority`. User reads the current organization
+membership from Plane on each request. Only the declared owner's
+`startup-v1` organization selection can read or manage renter keys. Mint
+and use additionally require current purchase authority. No network,
+service or deployment key permissions are available here. The staged
+process still reports partial readiness.

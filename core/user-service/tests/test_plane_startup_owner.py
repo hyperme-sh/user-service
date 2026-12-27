@@ -1,0 +1,161 @@
+"""Staged User routes against a disposable Plane HTTP boundary."""
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+from controlplane_identity import startup
+from fastapi.testclient import TestClient
+import httpx
+import pytest
+
+from user_service.plane_startup import create_app
+from user_service import plane_startup_owner as owner
+
+BASE = "/api/v1/internal/"
+START = BASE + "startup/"
+KEY = BASE + "key-authority"
+SECRET = "a" * 64
+
+
+def bearer(token):
+    return {"Authorization": "Bearer " + token}
+
+
+@pytest.fixture
+def staged(monkeypatch, tmp_path):
+    for name in ("DATABASE_URL", "DATABASE_URL_FILE", "DATABASE_URL_SECRET_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    config = json.loads(Path(__file__).with_name("fixtures").joinpath("startup-identity.json").read_text())
+    subject = str(uuid4())
+    binding = config["binding"]
+    del binding["entra"]
+    binding.update(version=2, keycloak_admin={"realm": "controlplane", "enabled": False},
+                   oidc=dict(issuer=startup.TEST_UPSTREAM, broker=startup.TEST_BROKER,
+                             subject=str(uuid4()), broker_subject=subject))
+    config["owner"].update(tenant_id=owner.TENANT, network_id="hyperme.sh",
+                           profile={"email": startup.TEST_OPERATOR_EMAIL},
+                           broker=dict(issuer=startup.TEST_ISSUER, audience="controlplane-frontend"))
+    for org in binding["organizations"].values():
+        org["tenant_id"] = owner.TENANT
+    config["binding_sha256"] = startup.binding_fingerprint(binding)
+    digest = startup.fingerprint(config)
+    for name, value in {"STARTUP_IDENTITY_CONFIG_FILE": json.dumps(config), owner.KEYS: SECRET,
+                        owner.READER + "_FILE": "reader\n"}.items():
+        path = tmp_path / name
+        path.write_text(value)
+        path.chmod(0o600)
+        monkeypatch.setenv(name, str(path))
+    for name, value in {owner.WRITER: "writer", owner.BINDER: "binder", owner.PLANE: "plane",
+                        "KEYCLOAK_ISSUER": startup.TEST_ISSUER, "STARTUP_IDENTITY_ENABLED": "1",
+                        "HYPERMESH_PLANE_URL": "http://plane:8000"}.items():
+        monkeypatch.setenv(name, value)
+    calls, replies = [], []
+
+    def plane(request):
+        assert request.headers["authorization"] == "Bearer plane"
+        assert request.headers["x-tenant-id"] == owner.TENANT
+        assert request.method == "POST"
+        assert str(request.url).startswith("http://plane:8000/api/v1/hypermesh/internal/user/startup/")
+        calls.append((request.url.path.split("/")[-1], json.loads(request.content)))
+        return replies.pop(0)
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(plane), **kw))
+    orgs = [dict(slug=slug, id=o["organization_id"], tenant_id=owner.TENANT, roles=o["roles"])
+            for slug, o in sorted(binding["organizations"].items())]
+    command = dict(mapping_sha256=digest)
+    bind = dict(command, subject=subject)
+    scope = dict(bind, tenant_id=owner.TENANT, organization_id=orgs[0]["id"])
+    person = dict(command, schema_version=1, status="reconciled", broker_subject=None, person_id=subject,
+                  organizations=orgs, tenant_id=owner.TENANT, network_id="hyperme.sh")
+    grant = dict(subject=subject, tenant_id=owner.TENANT, organization_id=orgs[0]["id"], user_id=subject,
+                 network_id="hyperme.sh", role="admin", can_purchase=True, generation="startup-v1",
+                 manifest_sha256=digest)
+    query = dict(version=1, request_id=str(uuid4()), subject=subject, tenant_id=owner.TENANT,
+                 organization_id=orgs[0]["id"], network_id="hyperme.sh", scope_kind="organization",
+                 generation="startup-v1", manifest_sha256=digest, operation="mint", purpose="renter", scopes=[])
+    with TestClient(create_app()) as client:
+        yield SimpleNamespace(client=client, calls=calls, replies=replies, person=person, scope=scope,
+                              grant=grant, query=query, command=command, bind=bind)
+
+
+def test_owner_replay_and_bound_scope(staged):
+    s = staged
+    subject = s.bind["subject"]
+    bound = dict(s.command, status="bound", person_id=subject, broker_subject=subject)
+    for operation, caller, command, reply in [
+        ("reconcile", "writer", s.command, s.person), ("reconcile", "writer", s.command, s.person),
+        ("bind", "binder", s.bind, bound),
+        ("status", "reader", s.command, dict(s.person, broker_subject=subject)),
+        ("scope", "reader", s.scope, s.grant),
+    ]:
+        s.replies.append(httpx.Response(200, json=reply))
+        result = s.client.post(START + operation, headers=bearer(caller), json=command)
+        assert result.status_code == 200, result.text
+        assert result.json() == reply and result.headers["cache-control"] == "no-store"
+        assert s.calls[-1] == (operation, command)
+
+
+def test_credentials_and_tenant_are_isolated(staged, monkeypatch):
+    s = staged
+    for operation, caller, command in [("reconcile", "reader", s.command), ("bind", "writer", s.bind),
+                                       ("status", "binder", s.command), ("scope", SECRET, s.scope)]:
+        assert s.client.post(START + operation, headers=bearer(caller), json=command).status_code == 401
+    headers = [("authorization", "Bearer reader")] * 2
+    assert s.client.post(START + "status", headers=headers, json=s.command).status_code == 401
+    assert s.client.post(START + "bind", headers=bearer("binder"),
+                         json=dict(s.bind, subject=str(uuid4()))).status_code == 409
+    for name in ("tenant_id", "subject", "organization_id"):
+        reply = s.client.post(START + "scope", headers=bearer("reader"), json={**s.scope, name: str(uuid4())})
+        assert reply.status_code == 200 and reply.json() is None
+    for name, value in [(owner.PLANE, "reader"), ("KEYCLOAK_ISSUER", "https://auth.hyperme.sh/realms/controlplane"),
+                        ("HYPERMESH_PLANE_URL", "http://other:8000"), ("STARTUP_IDENTITY_ENABLED", "0")]:
+        with monkeypatch.context() as patch:
+            patch.setenv(name, value)
+            assert s.client.post(START + "status", headers=bearer("reader"), json=s.command).status_code == 503
+    assert s.calls == []
+
+
+def test_upstream_disagreement_never_returns_private_data(staged):
+    s = staged
+    for response in [httpx.Response(200, json=dict(s.person, person_id=str(uuid4()))),
+                     httpx.Response(200, json=dict(s.person, organizations=[])),
+                     httpx.Response(200, content=b'{"private":1,"private":2}'),
+                     httpx.Response(307, headers={"Location": "https://other.invalid"}),
+                     httpx.Response(500, text="private")]:
+        s.replies.append(response)
+        result = s.client.post(START + "status", headers=bearer("reader"), json=s.command)
+        assert result.status_code == 503 and "private" not in result.text
+
+
+def test_key_authority_reads_current_scope_each_time(staged):
+    s = staged
+    headers = {**bearer(SECRET), "X-Tenant-ID": owner.TENANT}
+    assert s.client.get(KEY + "/capabilities", headers=bearer(SECRET)).json() == {"api_key_authority_version": 1}
+    for operation, purchase, allowed in [("mint", True, True), ("use", False, False), ("read", False, True)]:
+        query = dict(s.query, operation=operation, purpose=None if operation == "read" else "renter")
+        s.replies.append(httpx.Response(200, json=dict(s.grant, can_purchase=purchase)))
+        response = s.client.post(KEY, headers=headers, json=query)
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        body = response.json()
+        assert body.pop("observed_at")
+        assert body == dict(query, allowed=allowed, org_admin=True)
+        assert s.calls[-1] == ("scope", s.scope)
+    for wrong in [dict(s.grant, user_id=str(uuid4())), dict(s.grant, can_purchase=1),
+                  dict(s.grant, manifest_sha256="0" * 64)]:
+        s.replies.append(httpx.Response(200, json=wrong))
+        assert s.client.post(KEY, headers=headers, json=s.query).status_code == 503
+    s.replies.append(httpx.Response(200, content="null"))
+    assert s.client.post(KEY, headers=headers, json=s.query).status_code == 403
+
+
+def test_key_refusals_do_not_query_plane(staged):
+    s = staged
+    headers = {**bearer(SECRET), "X-Tenant-ID": owner.TENANT}
+    assert s.client.post(KEY, headers=bearer(SECRET), json=s.query).status_code == 403
+    assert s.client.post(KEY, headers=bearer("reader"), json=s.query).status_code == 401
+    for change in (dict(purpose="service"), dict(subject=str(uuid4())), dict(scopes=["admin"]),
+                   dict(manifest_sha256="0" * 64), dict(generation="legacy"), dict(organization_id=str(uuid4()))):
+        assert s.client.post(KEY, headers=headers, json=dict(s.query, **change)).status_code == 403
+    assert s.calls == []
