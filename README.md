@@ -281,16 +281,11 @@ the owner contract needed by `FyberLabs/s3r.ch#300` and
 
 ## Directory event transactions
 
-User creation and membership add/remove insert into this owner's `service_outbox`
-using the same request session as the directory change. No publisher transport is
-selected from Service Bus configuration. The existing authenticated HTTP relay
-owns delivery. Current owner baseline SQL already provisions the outbox.
-
-Event IDs derive from tenant, operation and business row ID. Membership removals
-lock and use that membership's ID, so a later re-add is a distinct operation.
-Repeated publication of the same operation is deduplicated; a changed payload
-under the same ID is refused. The request commits only a successful response;
-error responses roll back. Injected test observations are released after commit.
+User creation still inserts its event into the local outbox in the directory
+transaction. The administrator membership routes now delegate both the change
+and its event to [Plane](docs/features/plane-startup.md#administrator-group-changes).
+Plane derives each event ID from the tenant, operation and membership ID. A
+later re-add has a fresh membership ID. User does not publish a second event.
 
 Unit contracts check session use, deterministic retries and insertion failures.
 The existing Infra `user-consumers` nightly adapter owns thirteen installed SQL

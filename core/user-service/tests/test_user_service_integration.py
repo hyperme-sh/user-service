@@ -7,11 +7,7 @@ import pytest
 from asgi_lifespan import LifespanManager
 from sqlalchemy import create_engine, text
 
-from api.common.event_types import (
-    GROUP_MEMBER_ADDED_V1,
-    GROUP_MEMBER_REMOVED_V1,
-    USER_CREATED_V1,
-)
+from api.common.event_types import USER_CREATED_V1
 from auth_service.deps import get_current_tenant, get_current_user
 from auth_service.schemas import AuthMeResponse
 
@@ -76,9 +72,43 @@ async def test_list_users_only_current_tenant(
     assert "b@other.com" not in emails
 
 
+@pytest.fixture
+def membership_plane(monkeypatch, migrated_sync_url):
+    """Mirror successful Plane writes in the directory fixture used by legacy readers."""
+    from user_service import membership_changes
+
+    calls = []
+    engine = create_engine(migrated_sync_url)
+
+    async def post(query, caller, **kwargs):
+        assert kwargs["operation"] == "group-membership/change"
+        calls.append(query)
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"), query)
+            if query["operation"] == "add":
+                key = uuid.uuid4()
+                db.execute(text("""
+                    INSERT INTO user_group_memberships (id, tenant_id, user_id, group_id)
+                    VALUES (:id, :tenant_id, :user_id, :group_id)
+                """), dict(query, id=key))
+            else:
+                key = db.execute(text("""
+                    DELETE FROM user_group_memberships
+                    WHERE tenant_id=:tenant_id AND user_id=:user_id AND group_id=:group_id RETURNING id
+                """), query).scalar_one()
+        return {"id": str(key)}
+
+    monkeypatch.setenv("PLANE_USER_MEMBERSHIP_WRITE_TOKEN", "fixture-write")
+    monkeypatch.setattr(membership_changes, "plane_post", post)
+    try:
+        yield calls
+    finally:
+        engine.dispose()
+
+
 @pytest.mark.asyncio
-async def test_add_user_to_group_publishes_event(
-    http_client, tenant_headers, event_sink, seed
+async def test_add_user_to_group_delegates_event_to_plane(
+    http_client, tenant_headers, event_sink, seed, membership_plane
 ):
     ur = await http_client.post(
         "/api/v1/users",
@@ -106,10 +136,9 @@ async def test_add_user_to_group_publishes_event(
         headers=tenant_headers,
     )
     assert ar.status_code == 201, ar.text
-    assert any(e["event_type"] == GROUP_MEMBER_ADDED_V1 for e in event_sink)
-    ev = next(e for e in event_sink if e["event_type"] == GROUP_MEMBER_ADDED_V1)
-    assert ev["payload"]["user_id"] == uid
-    assert ev["payload"]["group_id"] == gid
+    assert not event_sink
+    assert membership_plane == [dict(operation="add", user_id=uid, group_id=gid,
+                                     tenant_id=str(seed.ta), actor_id="11111111-1111-1111-1111-111111111111")]
 
 
 @pytest.mark.asyncio
@@ -490,7 +519,7 @@ async def test_portal_controls_admin_can_mint_and_invite(
 
 @pytest.mark.asyncio
 async def test_ir_group_grants_are_separate_on_portal_controls(
-    app, http_client, tenant_headers, seed
+    app, http_client, tenant_headers, seed, membership_plane
 ):
     ur = await http_client.post(
         "/api/v1/users",
@@ -594,7 +623,7 @@ async def test_ir_group_grants_are_separate_on_portal_controls(
 
 @pytest.mark.asyncio
 async def test_group_members_list_and_remove(
-    http_client, tenant_headers, event_sink, seed
+    http_client, tenant_headers, event_sink, seed, membership_plane
 ):
     ur = await http_client.post(
         "/api/v1/users",
@@ -643,7 +672,8 @@ async def test_group_members_list_and_remove(
         headers=tenant_headers,
     )
     assert removed.status_code == 204, removed.text
-    assert any(e["event_type"] == GROUP_MEMBER_REMOVED_V1 for e in event_sink)
+    assert not event_sink
+    assert [call["operation"] for call in membership_plane] == ["add", "remove"]
 
     empty = await http_client.get(
         f"/api/v1/groups/{gid}/members",
