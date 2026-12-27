@@ -11,7 +11,7 @@ router = APIRouter(dependencies=[Depends(legacy_scope_guard), Depends(authentica
 
 
 async def predicate(query, caller):
-    result = await plane_read(query, caller, operation="active-ban", credential="PLANE_USER_BANS_TOKEN",
+    result = await plane_read(query, caller, operation="active-ban", token_env_var="PLANE_USER_BANS_TOKEN",
                               unavailable="Host ban status unavailable")
     if (not isinstance(result, dict) or set(result) != {"tenant_id", "request_id", "banned"}
             or result["tenant_id"] != query["tenant_id"] or result["request_id"] != query["request_id"]

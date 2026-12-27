@@ -32,7 +32,7 @@ async def lookup_membership(body: MembershipLookup, request: Request):
     if not body.subject.strip() or any(ord(char) < 32 or ord(char) == 127 for char in body.subject):
         raise HTTPException(422, "Verified subject required")
     result = await plane_read(body.model_dump(mode="json"), supplied[0],
-                              operation="group-membership", credential="PLANE_USER_MEMBERSHIP_TOKEN",
+                              operation="group-membership", token_env_var="PLANE_USER_MEMBERSHIP_TOKEN",
                               unavailable="Membership unavailable")
     if not isinstance(result, dict) or set(result) != {"member"} or type(result["member"]) is not bool:
         raise HTTPException(503, "Invalid membership response", headers=NO_STORE)

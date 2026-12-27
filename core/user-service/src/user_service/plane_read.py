@@ -16,9 +16,9 @@ def unique_fields(pairs):
     return fields
 
 
-async def plane_read(query, caller, *, operation, credential, unavailable):
+async def plane_read(query, caller, *, operation, token_env_var, unavailable):
     origin = os.getenv("HYPERMESH_PLANE_URL") or os.getenv("PLANE_SERVICE_URL") or ""
-    token = os.getenv(credential, "").strip()
+    token = os.getenv(token_env_var, "").strip()
     try:
         url = httpx.URL(origin.strip())
         if (not token or caller == "Bearer " + token or url.scheme != "https"
