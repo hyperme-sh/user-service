@@ -16,7 +16,7 @@ def unique_fields(pairs):
     return fields
 
 
-async def plane_post(query, caller, *, operation, token_env_var, unavailable, errors=None, test_registration=False):
+async def plane_post(query, caller, *, operation, token_env_var, unavailable, errors=None, test_registration=False, max_bytes=1024):
     origin = os.getenv("HYPERMESH_PLANE_URL") or os.getenv("PLANE_SERVICE_URL") or ""
     token = os.getenv(token_env_var, "").strip()
     try:
@@ -40,7 +40,7 @@ async def plane_post(query, caller, *, operation, token_env_var, unavailable, er
                     raise ValueError()
                 raw = bytearray()
                 async for chunk in reply.aiter_bytes(chunk_size=1024):
-                    if len(raw) + len(chunk) > 1024:
+                    if len(raw) + len(chunk) > max_bytes:
                         raise ValueError()
                     raw.extend(chunk)
         return json.loads(raw, object_pairs_hook=unique_fields)

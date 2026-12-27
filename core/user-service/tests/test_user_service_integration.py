@@ -98,6 +98,29 @@ def membership_plane(monkeypatch, migrated_sync_url):
                 """), query).scalar_one()
         return {"id": str(key)}
 
+    async def directory(query, caller, **kwargs):
+        assert kwargs["token_env_var"] == "PLANE_USER_GROUP_DIRECTORY_TOKEN"
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"), query)
+            if kwargs["operation"] == "group-members":
+                rows = db.execute(text("""
+                    SELECT u.id AS user_id, u.email, u.first_name, u.last_name, u.is_active,
+                           u.role_id, g.id AS group_id, g.name AS group_name
+                    FROM user_group_memberships m JOIN users u ON u.id=m.user_id
+                    JOIN groups g ON g.id=m.group_id
+                    WHERE m.tenant_id=:tenant_id AND m.group_id=:group_id
+                """), query).mappings().all()
+                return dict(query, items=[dict(row) for row in rows], total=len(rows))
+            assert kwargs["operation"] == "user-groups"
+            rows = db.execute(text("""
+                SELECT g.id, g.tenant_id, g.name, g.description, g.role_id
+                FROM user_group_memberships m JOIN groups g ON g.id=m.group_id
+                WHERE m.tenant_id=:tenant_id AND m.user_id=:user_id
+            """), query).mappings().all()
+            return dict(query, items=[dict(row) for row in rows])
+
+    from user_service import group_directory
+    monkeypatch.setattr(group_directory, "plane_post", directory)
     monkeypatch.setenv("PLANE_USER_MEMBERSHIP_WRITE_TOKEN", "fixture-write")
     monkeypatch.setattr(membership_changes, "plane_post", post)
     try:

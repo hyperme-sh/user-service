@@ -11,6 +11,7 @@ from controlplane_api.event_types import (
 )
 from api.common.portal_controls import GROUP_HOST, GROUP_RENTER, PortalControls, evaluate_portal_controls
 from user_service.outbox import publish_directory_event
+from user_service import group_directory
 from user_service.membership_changes import change_membership
 from api.infrastructure.persistence.db_session import get_db_session
 from auth_service.schemas import AuthMeResponse
@@ -23,7 +24,6 @@ from user_service.domain.dtos import (
     GroupCreateBody,
     GroupListPage,
     GroupMemberListPage,
-    GroupMemberResponse,
     GroupResponse,
     OrganizationCreateBody,
     OrganizationIdpLinkCreateBody,
@@ -715,28 +715,7 @@ async def list_group_members(
 ):
     from user_service.authority_routes import enabled
     if enabled():await require_live_role_admin(session,tenant_id,me)
-    grep = SqlGroupRepository(session)
-    group = await grep.get(tenant_id, group_id)
-    if group is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Group not found")
-    rows = await SqlMembershipRepository(session).list_for_group(tenant_id, group_id)
-    sliced = rows[offset : offset + limit]
-    items = [
-        GroupMemberResponse(
-            user_id=user.id,
-            email=user.email,
-            first_name=user.first_name,
-            last_name=user.last_name,
-            is_active=user.is_active,
-            role_id=user.role_id,
-            group_id=group.id,
-            group_name=group.name,
-        )
-        for _membership, user in sliced
-    ]
-    return GroupMemberListPage(
-        items=items, total=len(rows), limit=limit, offset=offset
-    )
+    return await group_directory.group_members(tenant_id, group_id, limit, offset)
 
 
 @router.get(
@@ -757,17 +736,7 @@ async def list_user_groups(
         own=actor is not None and actor.is_active and actor.id==user_id
         if not await actor_active(session,tenant_id,me.sub) or not (own or await tenant_admin(session,tenant_id,me.sub)):
             raise HTTPException(403,'Directory access is outside current scope')
-    urepo = SqlUserRepository(session)
-    user = await urepo.get(tenant_id, user_id)
-    if user is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
-    groups = await SqlMembershipRepository(session).groups_for_user(tenant_id, user_id)
-    return GroupListPage(
-        items=[GroupResponse.model_validate(g) for g in groups],
-        total=len(groups),
-        limit=len(groups) or 1,
-        offset=0,
-    )
+    return await group_directory.user_groups(tenant_id, user_id)
 
 
 @router.get(
