@@ -72,3 +72,21 @@ def test_staged_host_requires_current_operator_binding(monkeypatch):
         for _ in range(3):
             assert client.post(root + "host-setup", json=setup).status_code == 503
         assert len(calls) == 7
+
+
+def test_host_probe_rejects_constant_and_changed_membership(monkeypatch):
+    from uuid import uuid4
+    from user_service import host_setup_probe as probe
+
+    monkeypatch.setenv("PLANE_STARTUP_MODE", "staged")
+    monkeypatch.setenv("KEYCLOAK_ISSUER", probe.TEST_ISSUER)
+    member = dict(user_id=str(uuid4()))
+    host = dict(organization_id=probe.PRIMARY, group="host", device_enrolled=False)
+    summary = dict(granted=["host"], refused=[], host=host, device_enrolled=False)
+    answers = iter([member, None, summary, member])
+    probe.check(lambda *_: next(answers))
+    with pytest.raises(ValueError):
+        probe.check(lambda *_: member)
+    answers = iter([member, None, summary, None])
+    with pytest.raises(ValueError):
+        probe.check(lambda *_: next(answers))
