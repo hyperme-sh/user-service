@@ -47,7 +47,8 @@ def test_staged_host_requires_current_operator_binding(monkeypatch):
         assert request.headers["authorization"] == "Bearer " + plane
         assert request.headers["x-tenant-id"] == TENANT
         query = json.loads(request.content)
-        assert query.pop("subject") == subject
+        observed = query.pop("subject")
+        assert observed == subject
         assert query["tenant_id"] == TENANT and query["request_id"] not in calls
         calls.add(query["request_id"])
         return httpx.Response(200, json=query | replies.pop(0)) if replies else httpx.Response(503)
