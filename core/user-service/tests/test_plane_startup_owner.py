@@ -141,7 +141,8 @@ def test_key_authority_reads_current_scope_each_time(staged):
         response = s.client.post(KEY, headers=headers, json=query)
         assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
         body = response.json()
-        assert body.pop("observed_at")
+        observed = body.pop("observed_at")
+        assert observed
         assert body == dict(query, allowed=allowed, org_admin=True)
         assert s.calls[-1] == ("scope", s.scope)
     for wrong in [dict(s.grant, user_id=str(uuid4())), dict(s.grant, can_purchase=True),
@@ -162,3 +163,42 @@ def test_key_refusals_do_not_query_plane(staged):
                    dict(manifest_sha256="0" * 64), dict(generation="legacy"), dict(organization_id=str(uuid4()))):
         assert s.client.post(KEY, headers=headers, json=dict(s.query, **change)).status_code == 403
     assert s.calls == []
+
+
+def test_checked_organization_session_is_identity_only(staged, monkeypatch):
+    import time
+    import jwt
+    from controlplane_identity.security import tenant_session_jwt as session
+
+    s = staged
+    secret = "unit-test-organization-session-secret-12345"
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
+    monkeypatch.setattr(session, "api_key_exchange_secrets", lambda: [secret])
+    context = "/api/v1/authority/identity-context"
+    check = "/api/v1/authority/check"
+    body = dict(version=1, request_id=str(uuid4()), tenant_id=owner.TENANT)
+    claims = dict(sub=owner.PERSON, tenant_id=owner.TENANT, iss=session.ISSUER, spanopticon_auth="tenant_session",
+                  exp=int(time.time()) + 300, azp="controlplane-frontend", purpose="organization", scope_version=1,
+                  scope_kind="organization", organization_id=str(owner.ORGANIZATION), network_id="hyperme.sh",
+                  scope_generation="startup-v1", scope_manifest_sha256=s.command["mapping_sha256"])
+
+    def headers(**changes):
+        signed = jwt.encode(dict(claims, **changes), secret, algorithm=session.ALG)
+        return {**bearer(signed), "X-Tenant-ID": owner.TENANT}
+
+    for change in (dict(sub=str(uuid4())), dict(organization_id=str(uuid4())), dict(smoke_session=True),
+                   dict(scope_generation="other"), dict(scope_manifest_sha256="0" * 64), dict(exp=1)):
+        assert s.client.post(context, json=body, headers=headers(**change)).status_code == 403
+    target = dict(body, action="organization.admin", organization_id=str(owner.ORGANIZATION))
+    assert s.client.post(check, headers=headers(), json=dict(target, organization_id=str(uuid4()))).status_code == 403
+    assert s.calls == []
+    s.replies.extend([httpx.Response(200, json=dict(s.grant, startup_lease_id=owner.LEASE)) for _ in range(2)])
+    reply = s.client.post(context, json=body, headers=headers())
+    assert reply.status_code == 200 and reply.headers["cache-control"] == "no-store"
+    result = reply.json()
+    observed = result.pop("observed_at")
+    assert observed and result == dict(body, subject=owner.PERSON, user_id=owner.PERSON)
+    assert s.client.post(check, json=target, headers=headers()).json()["allowed"] is True
+    assert s.client.post("/api/v1/authority/billing-context", json=body, headers=headers()).status_code == 503
+    s.replies.append(httpx.Response(200, content="null"))
+    assert s.client.post(context, json=body, headers=headers()).status_code == 403

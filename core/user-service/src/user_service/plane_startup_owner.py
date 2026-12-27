@@ -56,10 +56,14 @@ def token(name):
     return raw.decode("ascii").rstrip("\n")
 
 
-def authorize(request, *allowed):
+def require_enabled():
     if (os.getenv("KEYCLOAK_ISSUER") != TEST_ISSUER
             or os.getenv("STARTUP_IDENTITY_ENABLED") != "1"):
         raise unavailable()
+
+
+def authorize(request, *allowed):
+    require_enabled()
     try:
         tokens = {name: token(name) for name in (WRITER, READER, BINDER, PLANE)}
         if KEYS in allowed or os.getenv(KEYS):

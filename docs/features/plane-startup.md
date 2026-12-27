@@ -82,3 +82,10 @@ Prepare that lease before issuing the key. User strips the private lease
 field from Auth scope responses and refuses purchase-enabled memberships. No network,
 service or deployment key permissions are available here. The staged
 process still reports partial readiness.
+
+With `USER_SCOPED_AUTHORITY_REQUIRED=1` and Auth tenant-session verification
+configured, `POST /api/v1/authority/identity-context` verifies the signed
+hyperme.sh organization session and rechecks current membership through
+Plane for lease history. It returns person and tenant identity only.
+`POST /api/v1/authority/check` supports organization read and admin checks
+only within the signed organization. Billing context remains unavailable.
