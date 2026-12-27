@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 import httpx
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
-from user_service.plane_host_bans import NO_STORE, unique_fields
+from user_service.plane_read import NO_STORE, unique_fields
 from user_service.scope_api import legacy_scope_guard
 
 router = APIRouter(prefix="/operator/bans", dependencies=[Depends(legacy_scope_guard)])
