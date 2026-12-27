@@ -16,12 +16,15 @@ def unique_fields(pairs):
     return fields
 
 
-async def plane_post(query, caller, *, operation, token_env_var, unavailable, errors=None):
+async def plane_post(query, caller, *, operation, token_env_var, unavailable, errors=None, test_registration=False):
     origin = os.getenv("HYPERMESH_PLANE_URL") or os.getenv("PLANE_SERVICE_URL") or ""
     token = os.getenv(token_env_var, "").strip()
     try:
         url = httpx.URL(origin.strip())
-        if (not token or caller == "Bearer " + token or url.scheme != "https"
+        private_host_bans = (test_registration and operation == "active-ban"
+                             and token_env_var == "PLANE_USER_BANS_TOKEN"
+                             and origin == "http://plane:8000")
+        if (not token or caller == "Bearer " + token or (url.scheme != "https" and not private_host_bans)
                 or not url.host or url.userinfo or url.query or url.fragment or url.path != "/"):
             raise ValueError()
         headers = {"Authorization": "Bearer " + token, "X-Tenant-ID": query["tenant_id"],

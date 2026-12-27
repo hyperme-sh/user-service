@@ -25,6 +25,23 @@ the TEST registration group. The staged process still cannot provide
 membership or tenant-active facts. The full process retains its existing
 read path alongside its legacy writes.
 
+### TEST Host registration
+
+For the [borrowed lab host](https://github.com/FyberLabs/infra/issues/5378),
+Plane calls `POST /api/v1/internal/host-authority/bans` in the staged User
+process. This requires `HYPERMESH_DEPLOYMENT_TIER=test`,
+`KEYCLOAK_ISSUER=https://auth.test.hyperme.sh/realms/controlplane`,
+`USER_SCOPED_AUTHORITY_REQUIRED=1` and two distinct 64-character lowercase
+hexadecimal credentials. Plane authenticates with `HOST_IDENTITY_OWNER_TOKEN`.
+User calls Plane's active-ban predicate with `PLANE_USER_BANS_TOKEN`.
+
+The v1 request binds the operator tenant and subject to the registration
+inventory, including the member ID, one to sixteen groups and no devices.
+Only this staged call may use the exact TEST Compose origin
+`http://plane:8000`. All other predicate calls still require HTTPS.
+A missing or malformed decision stops registration. The route grants
+no membership, enrollment or tenant administration.
+
 ## Staged operator writes
 
 POST `/api/v1/operator/bans` and `/api/v1/operator/bans/{ban_id}/lift`
