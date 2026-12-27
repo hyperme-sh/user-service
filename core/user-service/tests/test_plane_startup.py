@@ -91,3 +91,60 @@ def test_host_probe_rejects_constant_and_changed_membership(monkeypatch):
     answers = iter([member, None, summary, None])
     with pytest.raises(ValueError):
         probe.check(lambda *_: next(answers))
+
+
+def test_current_tenant_switch_uses_only_verified_subject(monkeypatch):
+    import hashlib
+    import json
+    from uuid import uuid4
+    import httpx
+    from user_service.plane_host_setup import TENANT, TEST_ISSUER
+
+    for name in ("DATABASE_URL", "DATABASE_URL_FILE", "DATABASE_URL_SECRET_FILE", "HYPERMESH_PLANE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    auth = hashlib.sha256(b"auth-test").hexdigest()
+    plane = hashlib.sha256(b"tenant-test").hexdigest()
+    monkeypatch.setenv("AUTH_IDENTITY_OWNER_TOKEN", auth)
+    monkeypatch.setenv("KEYCLOAK_ISSUER", TEST_ISSUER)
+    monkeypatch.setenv("PLANE_SERVICE_URL", "http://plane:8000")
+    subject = str(uuid4())
+    grant = dict(user_id=str(uuid4()), role_name="user", permissions=[], groups=[])
+    calls = set()
+    replies = [dict(grant=grant), dict(grant=None), dict(grant=grant, tenant_id=str(uuid4())),
+               dict(grant=grant, request_id=str(uuid4())), dict(grant=dict(grant, permissions="admin")),
+               dict(grant=dict(grant, user_id="bad")), dict(grant=grant, extra=True)]
+
+    def answer(request):
+        assert request.method == "POST"
+        assert str(request.url) == "http://plane:8000/api/v1/hypermesh/internal/user/tenant-switch-current"
+        assert request.headers["authorization"] == "Bearer " + plane
+        assert request.headers["x-tenant-id"] == TENANT
+        data = json.loads(request.content)
+        nonce = data.pop("request_id")
+        assert nonce not in calls
+        calls.add(nonce)
+        assert data == dict(tenant_id=TENANT, subject=subject)
+        if not replies:
+            return httpx.Response(503)
+        return httpx.Response(200, json={**dict(tenant_id=TENANT, request_id=nonce), **replies.pop(0)})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(answer), **kw))
+    path = "/api/v1/internal/identity/tenant-switch-current"
+    body = dict(tenant_id=TENANT, user=dict(sub=subject, roles=["admin"], groups=["host"], tenant_id=None))
+    with TestClient(create_app()) as client:
+        monkeypatch.setenv("PLANE_USER_TENANT_SWITCH_TOKEN", auth)
+        assert client.post(path, json=body).status_code == 503
+        monkeypatch.setenv("PLANE_USER_TENANT_SWITCH_TOKEN", plane)
+        assert client.post(path, json=body).status_code == 401
+        client.headers["Authorization"] = "Bearer " + auth
+        assert client.post(path, json=body, headers={"X-Tenant-ID": str(uuid4())}).status_code == 403
+        assert client.post(path, json=body | {"tenant_id": str(uuid4())}).status_code == 403
+        assert client.post(path, json=body | {"user": dict(sub=subject, tenant_id=str(uuid4()))}).status_code == 403
+        assert not calls
+        reply = client.post(path, json=body)
+        assert reply.json() == grant and reply.headers["cache-control"] == "no-store"
+        assert client.post(path, json=body).json() is None
+        for _ in range(6):
+            assert client.post(path, json=body).status_code == 503
+        assert len(calls) == 8

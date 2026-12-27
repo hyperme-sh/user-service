@@ -1,4 +1,4 @@
-"""Staged TEST User confirms operator-managed Host grants without creating them."""
+"""Staged TEST identity reads for Host setup and current tenant selection."""
 import asyncio
 import hmac
 import json
@@ -29,6 +29,12 @@ class Identity(BaseModel):
     tenant_id: str | None = None
 
 
+class Switch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: str
+    user: Identity
+
+
 class Enrollment(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tenant_id: str
@@ -37,12 +43,16 @@ class Enrollment(BaseModel):
 
 
 def unavailable():
-    return HTTPException(503, "Host authority unavailable", headers=NO_STORE)
+    return HTTPException(503, "Identity authority unavailable", headers=NO_STORE)
 
 
-def authorize(request, tenant, subject):
+def authorize(request, tenant, subject, *, switch=False):
     auth = os.getenv("AUTH_IDENTITY_OWNER_TOKEN", "")
-    plane = os.getenv("PLANE_USER_HOST_SETUP_TOKEN", "")
+    host = os.getenv("PLANE_USER_HOST_SETUP_TOKEN", "")
+    current = os.getenv("PLANE_USER_TENANT_SWITCH_TOKEN", "")
+    if current and current in (host, auth):
+        raise unavailable()
+    plane = current if switch else host
     if (os.getenv("KEYCLOAK_ISSUER") != TEST_ISSUER or auth == plane
             or not all(re.fullmatch("[0-9a-f]{64}", key) for key in (auth, plane))):
         raise unavailable()
@@ -55,11 +65,29 @@ def authorize(request, tenant, subject):
     except ValueError:
         valid = False
     if not valid or tenant != TENANT or (scopes and scopes != [TENANT]):
-        raise HTTPException(403, "Invalid Host scope", headers=NO_STORE)
+        raise HTTPException(403, "Invalid identity scope", headers=NO_STORE)
     return plane
 
 
-async def lookup(subject, token):
+def checked_grant(grant):
+    if grant is None:
+        return None
+    if not isinstance(grant, dict) or set(grant) != {"user_id", "role_name", "permissions", "groups"}:
+        raise ValueError()
+    member = grant["user_id"]
+    if not isinstance(member, str) or not UUID(member).int or str(UUID(member)) != member:
+        raise ValueError()
+    for values in ([grant["role_name"]], grant["permissions"], grant["groups"]):
+        if not isinstance(values, list) or any(
+                not isinstance(v, str) or not v.strip() or v.strip() != v for v in values):
+            raise ValueError()
+    return grant
+
+
+async def lookup(subject, token, *, switch=False):
+    operation = "tenant-switch-current" if switch else "host-setup"
+    field = "grant" if switch else "membership"
+    limit = 16384 if switch else 1024
     query = dict(subject=subject, tenant_id=TENANT, request_id=str(uuid4()))
     try:
         origin = os.getenv("HYPERMESH_PLANE_URL") or os.getenv("PLANE_SERVICE_URL", "")
@@ -69,20 +97,22 @@ async def lookup(subject, token):
             raise ValueError()
         headers = {"Authorization": "Bearer " + token, "X-Tenant-ID": TENANT, "Accept-Encoding": "identity"}
         async with asyncio.timeout(3), httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=3) as client:
-            async with client.stream("POST", url.join("/api/v1/hypermesh/internal/user/host-setup"),
+            async with client.stream("POST", url.join("/api/v1/hypermesh/internal/user/" + operation),
                                      json=query, headers=headers) as reply:
                 if reply.status_code != 200 or reply.headers.get("content-encoding", "identity") != "identity":
                     raise ValueError()
                 raw = bytearray()
                 async for chunk in reply.aiter_bytes(chunk_size=1024):
                     raw.extend(chunk)
-                    if len(raw) > 1024:
+                    if len(raw) > limit:
                         raise ValueError()
         data = json.loads(raw, object_pairs_hook=unique_fields)
-        if (not isinstance(data, dict) or set(data) != {"tenant_id", "request_id", "membership"}
+        if (not isinstance(data, dict) or set(data) != {"tenant_id", "request_id", field}
                 or data["tenant_id"] != TENANT or data["request_id"] != query["request_id"]):
             raise ValueError()
-        grant = data["membership"]
+        if switch:
+            return checked_grant(data[field])
+        grant = data[field]
         if grant is not None and (
                 not isinstance(grant, dict) or set(grant) != {"user_id", "organization_id"}
                 or not all(isinstance(v, str) and UUID(v).int and str(UUID(v)) == v for v in grant.values())):
@@ -109,3 +139,12 @@ async def confirm(body: Enrollment, request: Request):
         raise HTTPException(409, "Operator-managed Host membership required", headers=NO_STORE)
     host = dict(organization_id=grant["organization_id"], group="host", device_enrolled=False)
     return JSONResponse(dict(granted=["host"], refused=[], host=host, device_enrolled=False), headers=NO_STORE)
+
+
+@router.post("/tenant-switch-current")
+async def current(body: Switch, request: Request):
+    token = authorize(request, body.tenant_id, body.user.sub, switch=True)
+    if body.user.tenant_id not in (None, TENANT):
+        raise HTTPException(403, "Invalid identity scope", headers=NO_STORE)
+    grant = await lookup(body.user.sub, token, switch=True)
+    return JSONResponse(grant, headers=NO_STORE)
