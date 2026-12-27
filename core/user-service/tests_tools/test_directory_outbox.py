@@ -75,6 +75,5 @@ def test_all_production_publishers_require_the_business_session():
                     assert ast.unparse(node.args[0]) == 'session'
                     calls.append({k.arg: ast.unparse(k.value) for k in node.keywords})
     assert {c['event_type']: c['operation_id'] for c in calls} == {
-        'USER_CREATED_V1': 'u.id', 'GROUP_MEMBER_ADDED_V1': 'm.id',
-        'GROUP_MEMBER_REMOVED_V1': 'membership_id',
+        'USER_CREATED_V1': 'u.id',
     }

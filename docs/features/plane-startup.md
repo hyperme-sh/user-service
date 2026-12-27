@@ -120,3 +120,18 @@ return 503. No membership result is cached.
 Deploy only where Plane has the authoritative directory and current membership
 writes. An independent directory would make grants and revocations stale.
 This change does not switch directory writes or enable ACL traffic.
+
+## Administrator group changes
+
+In full User, POST and DELETE on `/api/v1/users/{user_id}/groups/{group_id}`
+still require live administrator authorization. User sends one change to
+[Plane #104](https://github.com/hyperme-sh/plane/pull/104) with a dedicated
+`PLANE_USER_MEMBERSHIP_WRITE_TOKEN` and the verified tenant. Plane commits
+the membership and event together. Duplicate adds return 409 and missing
+targets return 404. On ambiguous failure, check current state before retrying.
+There is no automatic retry or local fallback.
+
+Keep staged writes disabled. Before full rollout, verify the authoritative
+directory, the Plane User event relay and the write credential. The existing
+directory reads, operator edits and enrollment still depend on local storage.
+Do not split grants and revocations between independent directories.

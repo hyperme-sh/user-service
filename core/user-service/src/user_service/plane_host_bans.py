@@ -4,14 +4,14 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from user_service.host_facts import Facts, Query, authenticate
-from user_service.plane_read import NO_STORE, plane_read
+from user_service.plane_read import NO_STORE, plane_post
 from user_service.scope_api import legacy_scope_guard
 
 router = APIRouter(dependencies=[Depends(legacy_scope_guard), Depends(authenticate)])
 
 
 async def predicate(query, caller):
-    result = await plane_read(query, caller, operation="active-ban", token_env_var="PLANE_USER_BANS_TOKEN",
+    result = await plane_post(query, caller, operation="active-ban", token_env_var="PLANE_USER_BANS_TOKEN",
                               unavailable="Host ban status unavailable")
     if (not isinstance(result, dict) or set(result) != {"tenant_id", "request_id", "banned"}
             or result["tenant_id"] != query["tenant_id"] or result["request_id"] != query["request_id"]

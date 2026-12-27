@@ -3,22 +3,18 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from controlplane_api.event_types import (
-    GROUP_MEMBER_ADDED_V1,
-    GROUP_MEMBER_REMOVED_V1,
     USER_CREATED_V1,
 )
 from api.common.portal_controls import GROUP_HOST, GROUP_RENTER, PortalControls, evaluate_portal_controls
 from user_service.outbox import publish_directory_event
+from user_service.membership_changes import change_membership
 from api.infrastructure.persistence.db_session import get_db_session
 from auth_service.schemas import AuthMeResponse
 from controlplane_events.payloads import (
-    GroupMemberAddedPayload,
-    GroupMemberRemovedPayload,
     UserCreatedEvent,
 )
 
@@ -685,36 +681,7 @@ async def add_user_to_group(
     session: AsyncSession = Depends(get_db_session),
 ):
     await require_live_role_admin(session, tenant_id, me)
-    urepo = SqlUserRepository(session)
-    grep = SqlGroupRepository(session)
-    mrepo = SqlMembershipRepository(session)
-    user = await urepo.get(tenant_id, user_id)
-    if user is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
-    group = await grep.get(tenant_id, group_id)
-    if group is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Group not found")
-    if await mrepo.exists(tenant_id, user_id, group_id):
-        raise HTTPException(status.HTTP_409_CONFLICT, "User already in group")
-    try:
-        m = await mrepo.add(tenant_id, user_id, group_id)
-    except IntegrityError as e:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "Could not add membership"
-        ) from e
-    await publish_directory_event(
-        session,
-        tenant_id=tenant_id,
-        event_type=GROUP_MEMBER_ADDED_V1,
-        operation_id=m.id,
-        payload=GroupMemberAddedPayload(
-            user_id=user_id,
-            group_id=group_id,
-            tenant_id=tenant_id,
-            added_by_user_id=_actor_sub_as_uuid(me),
-        ).to_envelope_payload(),
-    )
-    return {"id": str(m.id)}
+    return await change_membership("add", tenant_id, user_id, group_id, _actor_sub_as_uuid(me))
 
 
 @router.delete(
@@ -730,37 +697,7 @@ async def remove_user_from_group(
     session: AsyncSession = Depends(get_db_session),
 ):
     await require_live_role_admin(session, tenant_id, me)
-    urepo = SqlUserRepository(session)
-    grep = SqlGroupRepository(session)
-    mrepo = SqlMembershipRepository(session)
-    user = await urepo.get(tenant_id, user_id)
-    if user is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
-    group = await grep.get(tenant_id, group_id)
-    if group is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Group not found")
-    # The membership incarnation distinguishes remove/re-add/remove operations.
-    membership_id = (await session.execute(text(
-        "SELECT id FROM user_group_memberships "
-        "WHERE tenant_id=:tenant AND user_id=:user AND group_id=:group FOR UPDATE"
-    ), {"tenant": tenant_id, "user": user_id, "group": group_id})).scalar_one_or_none()
-    if membership_id is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Membership not found")
-    ok = await mrepo.remove(tenant_id, user_id, group_id)
-    if not ok:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Membership not found")
-    await publish_directory_event(
-        session,
-        tenant_id=tenant_id,
-        event_type=GROUP_MEMBER_REMOVED_V1,
-        operation_id=membership_id,
-        payload=GroupMemberRemovedPayload(
-            user_id=user_id,
-            group_id=group_id,
-            tenant_id=tenant_id,
-            removed_by_user_id=_actor_sub_as_uuid(me),
-        ).to_envelope_payload(),
-    )
+    await change_membership("remove", tenant_id, user_id, group_id, _actor_sub_as_uuid(me))
 
 
 @router.get(

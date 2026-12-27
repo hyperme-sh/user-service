@@ -1,4 +1,4 @@
-"""Bounded, authenticated Plane reads for User predicates."""
+"""Bounded, authenticated Plane POST requests for User operations."""
 import asyncio
 import json
 import os
@@ -16,7 +16,7 @@ def unique_fields(pairs):
     return fields
 
 
-async def plane_read(query, caller, *, operation, token_env_var, unavailable):
+async def plane_post(query, caller, *, operation, token_env_var, unavailable, errors=None):
     origin = os.getenv("HYPERMESH_PLANE_URL") or os.getenv("PLANE_SERVICE_URL") or ""
     token = os.getenv(token_env_var, "").strip()
     try:
@@ -31,6 +31,8 @@ async def plane_read(query, caller, *, operation, token_env_var, unavailable):
         ) as client:
             async with client.stream("POST", url.join("/api/v1/hypermesh/internal/user/" + operation),
                                      headers=headers, json=query) as reply:
+                if errors and reply.status_code in errors:
+                    raise HTTPException(reply.status_code, errors[reply.status_code], headers=NO_STORE)
                 if reply.status_code != 200 or reply.headers.get("content-encoding", "identity") != "identity":
                     raise ValueError()
                 raw = bytearray()
