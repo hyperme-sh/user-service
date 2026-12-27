@@ -132,7 +132,8 @@ def test_registration_preserves_subjects_and_ban_decision(registration, banned):
     reply = s.client.post(REGISTRATION, headers=s.headers, json=s.query)
     assert reply.status_code == 200 and reply.headers["cache-control"] == "no-store"
     facts = reply.json()
-    assert datetime.fromisoformat(facts.pop("observed_at")).utcoffset() is not None
+    observed = facts.pop("observed_at")
+    assert datetime.fromisoformat(observed).utcoffset() is not None
     assert facts == dict(result, version=1, operation="bans")
     assert len(s.seen) == 1
 
