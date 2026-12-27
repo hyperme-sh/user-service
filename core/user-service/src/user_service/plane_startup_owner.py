@@ -5,7 +5,7 @@ import hmac
 import json
 import os
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from controlplane_identity.startup import TEST_ISSUER, fingerprint, load, read_private
 from fastapi import APIRouter, HTTPException, Request
@@ -18,6 +18,9 @@ from user_service.plane_host_bans import NO_STORE, unique_fields
 
 router = APIRouter()
 TENANT = "5554b4d4-13c6-56d8-82b5-8502cb6fa20f"
+PERSON = "994162c8-c946-59c5-8850-004b0dbe6e18"
+ORGANIZATION = uuid5(UUID(TENANT), "startup-nightly-organization:hyperme.sh")
+LEASE = str(uuid5(UUID(TENANT), "startup-nightly-lease:hyperme.sh"))
 WRITER = "USER_STARTUP_TOKEN"
 READER = "USER_STARTUP_READ_TOKEN"
 BINDER = "AUTH_IDENTITY_OWNER_TOKEN"
@@ -81,7 +84,12 @@ def configuration(digest, *, mismatch=409):
         config = load(Path(os.getenv("STARTUP_IDENTITY_CONFIG_FILE", "")))
         binding = config["binding"]
         if (binding["version"] != 2 or config["owner"]["tenant_id"] != TENANT
-                or any(org["tenant_id"] != TENANT for org in binding["organizations"].values())):
+                or binding["oidc"]["broker_subject"] != PERSON
+                or binding["oidc"]["subject"] != "96259cb6-a67f-5d78-83ec-8f1cabc0eb44"
+                or config["owner"]["broker"]["audience"] != "controlplane-frontend"
+                or any(org["tenant_id"] != TENANT
+                       or org["organization_id"] != str(uuid5(UUID(TENANT), "startup-nightly-organization:" + slug))
+                       for slug, org in binding["organizations"].items())):
             raise ValueError()
     except (OSError, ValueError):
         raise unavailable() from None
@@ -160,11 +168,13 @@ async def membership(config, command, credential):
     if result is None:
         return None
     if (not isinstance(result, dict) or result.get("role") not in ("admin", "member")
-            or type(result.get("can_purchase")) is not bool):
+            or result.get("can_purchase") is not False
+            or result.get("startup_lease_id") not in (None, LEASE)
+            or (result.get("startup_lease_id") and command.organization_id != ORGANIZATION)):
         raise unavailable()
     payload["manifest_sha256"] = payload.pop("mapping_sha256")
     payload.update(user_id=command.subject, generation="startup-v1", network_id=config["owner"]["network_id"],
-                   role=result["role"], can_purchase=result["can_purchase"])
+                   role=result["role"], can_purchase=False, startup_lease_id=result.get("startup_lease_id"))
     if payload != result:
         raise unavailable()
     return payload
@@ -174,6 +184,8 @@ async def membership(config, command, credential):
 async def scope(command: Scope, request: Request):
     credential = authorize(request, READER)
     result = await membership(configuration(command.mapping_sha256), command, credential)
+    if result:
+        del result["startup_lease_id"]
     return JSONResponse(result, headers=NO_STORE)
 
 
@@ -199,6 +211,11 @@ async def key_authority(body: key_facts.Query, request: Request):
     if member is None:
         raise HTTPException(403, "Current membership required", headers=NO_STORE)
     result = body.model_dump(mode="json", exclude={"deployment_operation"})
-    result.update(allowed=body.operation in ("read", "manage") or member["can_purchase"],
+    # Inventory remains readable for the other declared organizations so that
+    # the scheduler can confirm isolation. Only the existing TEST lease can
+    # authorize a renter key, never a purchase or another organization's key.
+    lease_bound = (body.organization_id == ORGANIZATION and member["startup_lease_id"] == LEASE
+                   and member["role"] == "admin")
+    result.update(allowed=body.operation == "read" or lease_bound,
                   org_admin=member["role"] == "admin", observed_at=datetime.now(UTC).isoformat())
     return JSONResponse(result, headers=NO_STORE)

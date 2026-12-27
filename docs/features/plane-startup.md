@@ -48,7 +48,7 @@ the staged process accepts only the v2 owner in tenant
 `5554b4d4-13c6-56d8-82b5-8502cb6fa20f`. Set `KEYCLOAK_ISSUER` to
 `https://auth.test.hyperme.sh/realms/controlplane`, enable
 `STARTUP_IDENTITY_ENABLED=1` and mount the same private mapping as Auth and
-[Plane](https://github.com/hyperme-sh/plane/issues/90) at
+[Plane](https://github.com/hyperme-sh/plane/pull/91) at
 `STARTUP_IDENTITY_CONFIG_FILE`. Set `HYPERMESH_PLANE_URL` or
 `PLANE_SERVICE_URL` to the private HTTPS origin or `http://plane:8000`
 inside TEST Compose.
@@ -75,7 +75,10 @@ Plane sends its separate `API_KEYS_AUTHORITY_TOKEN_FILE` credential
 (64 lowercase hexadecimal characters in a private file) and `X-Tenant-ID`
 to `POST /api/v1/internal/key-authority`. User reads the current organization
 membership from Plane on each request. Only the declared owner's
-`startup-v1` organization selection can read or manage renter keys. Mint
-and use additionally require current purchase authority. No network,
+`startup-v1` organization selection can read the inventory for the selected organization.
+Mint, use and management require a current admin membership in the
+declared hyperme.sh organization and the existing ended TEST lease.
+Prepare that lease before issuing the key. User strips the private lease
+field from Auth scope responses and refuses purchase-enabled memberships. No network,
 service or deployment key permissions are available here. The staged
 process still reports partial readiness.
