@@ -43,6 +43,22 @@ async def search(tenant_id, limit, offset, q):
         operation="organization-search", token_env_var="PLANE_USER_ORG_DIRECTORY_TOKEN", unavailable=UNAVAILABLE,
         max_bytes=4 * 1024 * 1024,
     )
+    return _validated_page(raw, tenant_id, limit, offset, q)
+
+
+async def operator_search(tenant_id, session, q):
+    if not session:
+        raise HTTPException(403, "Operator session required", headers=NO_STORE)
+    raw = await plane_post(
+        dict(tenant_id=str(tenant_id), limit=100, offset=0, q=q), None,
+        operation="operator/organizations", token_env_var="PLANE_USER_OPERATOR_DIRECTORY_TOKEN",
+        operator_session=session, unavailable=UNAVAILABLE, max_bytes=4 * 1024 * 1024,
+        errors={403: "Current network administrator required"},
+    )
+    return _validated_page(raw, tenant_id, 100, 0, q)
+
+
+def _validated_page(raw, tenant_id, limit, offset, q):
     try:
         page = SearchPage.model_validate(raw)
         if (page.tenant_id != str(tenant_id) or page.q != q

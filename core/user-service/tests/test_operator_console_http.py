@@ -105,7 +105,7 @@ async def test_ban_and_lift_do_not_return_a_mail_secret():
         assert lifted.json()["active"] is False
 
 
-@pytest.mark.parametrize("path", ["audit", "directory/users"])
+@pytest.mark.parametrize("path", ["audit", "directory/users", "directory/organizations"])
 @pytest.mark.parametrize("permissions", [[], ["operator:console"], ["operator:support"]])
 async def test_console_reads_require_both_console_and_support(path, permissions):
     transport = httpx.ASGITransport(app=_app())
@@ -123,7 +123,7 @@ async def test_audit_rejects_unbounded_or_negative_pagination(query):
         assert response.status_code == 422, response.text
 
 
-@pytest.mark.parametrize("path", ["audit", "directory/users"])
+@pytest.mark.parametrize("path", ["audit", "directory/users", "directory/organizations"])
 async def test_console_reads_refuse_cross_tenant_header(path):
     headers = _headers(["operator:console", "operator:support"])
     headers["X-Tenant-ID"] = str(uuid.uuid4())
@@ -306,3 +306,40 @@ async def test_operator_user_search(monkeypatch, case):
         assert response.headers["cache-control"] == "no-store"
         expected = dict(member, active_ban=dict(ban, active=True, created_at="2026-01-01T00:00:00+00:00"))
         assert response.json() == dict(items=[expected], limit=2, offset=1, total=2)
+
+
+@pytest.mark.parametrize("case", ["ok", "foreign", "denied", "wrong-query", "wrong-limit"])
+async def test_operator_organization_search(monkeypatch, case):
+    from fastapi import HTTPException
+    from user_service import organization_directory
+    from user_service.interfaces.api import operator_routes as routes
+
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
+    monkeypatch.setattr(routes, "_db", lambda: pytest.fail("Unexpected local authority lookup"))
+    headers = _headers([])
+    tenant = headers["X-Tenant-ID"]
+    row = dict(id=str(uuid.uuid4()), tenant_id=tenant, legal_name="North Lab")
+
+    async def fetch(query, caller, **kwargs):
+        assert kwargs["operator_session"] == headers["Authorization"].split()[1]
+        assert kwargs["operation"] == "operator/organizations"
+        assert kwargs["token_env_var"] == "PLANE_USER_OPERATOR_DIRECTORY_TOKEN"
+        assert query == dict(tenant_id=tenant, q="north", limit=100, offset=0)
+        if case == "denied":
+            raise HTTPException(403, kwargs["errors"][403])
+        page = dict(query, items=[row], total=1)
+        if case == "foreign":
+            page["items"] = [dict(row, tenant_id=str(uuid.uuid4()))]
+        if case == "wrong-query":
+            page["q"] = None
+        if case == "wrong-limit":
+            page["limit"] = 500
+        return page
+
+    monkeypatch.setattr(organization_directory, "plane_post", fetch)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app()), base_url="http://test") as client:
+        response = await client.get("/api/v1/operator/directory/organizations?q=north", headers=headers)
+    assert response.status_code == {"ok": 200, "denied": 403}.get(case, 503)
+    if case == "ok":
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == dict(items=[row])

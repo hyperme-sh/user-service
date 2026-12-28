@@ -36,3 +36,9 @@ operator session and `PLANE_USER_OPERATOR_DIRECTORY_TOKEN`. User checks
 the returned tenant, page, public fields and active ban for each subject.
 Lookup diagnostics remain local. Plane failures never produce an empty
 success response. The staged runtime is unchanged.
+
+GET `/api/v1/operator/directory/organizations` sends the signed tenant
+session to [Plane](https://github.com/hyperme-sh/plane/pull/164) with
+`PLANE_USER_OPERATOR_DIRECTORY_TOKEN`. User retains legacy support checks,
+validates the returned tenant and query, and returns up to 100 organizations.
+Ordinary organization search keeps its own credential and authorization.
