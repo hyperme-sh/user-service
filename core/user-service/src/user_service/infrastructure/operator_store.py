@@ -47,18 +47,6 @@ def _ban_record(row: OperatorBan) -> BanRecord:
     return BanRecord(**{name: getattr(row, name) for name in BanRecord.__dataclass_fields__})
 
 
-async def list_bans(session: AsyncSession, tenant_id: uuid.UUID, *,
-                    subject_kind: str | None = None,
-                    subject_id: uuid.UUID | None = None) -> list[BanRecord]:
-    stmt = select(OperatorBan).where(OperatorBan.tenant_id == tenant_id)
-    if subject_kind is not None:
-        stmt = stmt.where(OperatorBan.subject_kind == subject_kind)
-    if subject_id is not None:
-        stmt = stmt.where(OperatorBan.subject_id == subject_id)
-    rows = await session.scalars(stmt.order_by(OperatorBan.created_at, OperatorBan.id))
-    return [_ban_record(row) for row in rows]
-
-
 async def lift_ban(session: AsyncSession, tenant_id: uuid.UUID, ban_id: uuid.UUID,
                    *, lift_reason: str, lifted_by: str) -> BanRecord:
     why = lift_reason.strip()

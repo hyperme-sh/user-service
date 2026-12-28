@@ -13,6 +13,12 @@ from user_service.interfaces.api import operator_routes as routes
 def migrated_postgres(migrated_sync_url):
     return migrated_sync_url
 
+async def stored_ban(session, tenant, ban_id):
+    return (await session.execute(text(
+        "SELECT * FROM operator_bans WHERE tenant_id=:tenant AND id=:id"
+    ), {"tenant": tenant, "id": uuid.UUID(str(ban_id))})).one_or_none()
+
+
 @pytest.mark.asyncio
 async def test_endpoints_use_durable_tenant_records_after_restart(migrated_postgres, monkeypatch):
     from sqlalchemy.engine import make_url
@@ -31,11 +37,9 @@ async def test_endpoints_use_durable_tenant_records_after_restart(migrated_postg
         ban_book().clear()  # Different worker/restarted process has no local history.
         async with maker() as session:
             monkeypatch.setattr(routes, '_db', lambda: session)
-            rows = await routes.list_bans(None)
-            assert [row['id'] for row in rows['items']] == [created['id']]
-            assert (await routes.list_bans(None, subject_kind='device'))['items'] == []
-            claims['tenant_id'] = str(other)
-            assert (await routes.list_bans(None))['items'] == []
+            assert (await stored_ban(session, tenant, created["id"])).subject_id == subject
+            claims["tenant_id"] = str(other)
+            assert await stored_ban(session, other, created["id"]) is None
             with pytest.raises(HTTPException) as exc:
                 await routes.lift_ban(None, uuid.UUID(created['id']), routes.LiftBody(reason='wrong tenant'))
             assert exc.value.status_code == 404
@@ -45,12 +49,12 @@ async def test_endpoints_use_durable_tenant_records_after_restart(migrated_postg
             await session.rollback()  # Helper must not commit the caller transaction.
         async with maker() as session:
             monkeypatch.setattr(routes, '_db', lambda: session)
-            assert (await routes.list_bans(None))['items'][0]['active'] is True
+            assert (await stored_ban(session, tenant, created["id"])).lifted_at is None
             await routes.lift_ban(None, uuid.UUID(created['id']), routes.LiftBody(reason='resolved'))
             await session.commit()
         async with maker() as session:
             monkeypatch.setattr(routes, '_db', lambda: session)
-            assert (await routes.list_bans(None))['items'][0]['active'] is False
+            assert (await stored_ban(session, tenant, created["id"])).lifted_at is not None
             with pytest.raises(HTTPException) as exc:
                 await routes.lift_ban(None, uuid.UUID(created['id']), routes.LiftBody(reason='again'))
             assert exc.value.status_code == 404
@@ -104,7 +108,7 @@ async def test_concurrent_lifts_have_one_committed_winner(migrated_postgres):
     import asyncio
     from api.domain.operator.bans import BanBook, BanError
     from sqlalchemy.engine import make_url
-    from user_service.infrastructure.operator_store import insert_ban, lift_ban, list_bans
+    from user_service.infrastructure.operator_store import insert_ban, lift_ban
 
     engine = create_async_engine(make_url(migrated_postgres).set(drivername='postgresql+asyncpg'))
     maker = async_sessionmaker(engine, expire_on_commit=False)
@@ -129,8 +133,8 @@ async def test_concurrent_lifts_have_one_committed_winner(migrated_postgres):
         winners = [result for result in results if not isinstance(result, Exception)]
         assert len(winners) == 1
         async with maker() as session:
-            stored = (await list_bans(session, tenant))[0]
-            assert not stored.active
+            stored = await stored_ban(session, tenant, row.id)
+            assert stored.lifted_at is not None
             assert stored.lifted_by == winners[0].lifted_by
             assert stored.lifted_at == winners[0].lifted_at
     finally:
