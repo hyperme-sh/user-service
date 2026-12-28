@@ -1004,9 +1004,11 @@ async def test_operator_role_rejects_unavailable_role_without_mutation(
     requested = str(seed.rb if foreign else uuid.uuid4())
     user_id = uuid.uuid4()
 
+    monkeypatch.setattr(operator_routes, "_bearer", lambda request: "tenant-session")
     async def reject_role(query, caller, **kwargs):
+        assert kwargs["operator_session"] == "tenant-session"
         assert kwargs["operation"] == "operator/role"
-        assert query == dict(tenant_id=str(seed.ta), actor="operator-role-test", user_id=str(user_id),
+        assert query == dict(tenant_id=str(seed.ta), user_id=str(user_id),
                              role_id=requested, reason="test invalid role refusal")
         raise HTTPException(409, kwargs["errors"][409])
 

@@ -27,6 +27,7 @@ async def test_operator_edit_response_scope_and_errors(monkeypatch):
         assert request.url.path == "/api/v1/hypermesh/internal/user/operator/membership"
         assert request.headers["X-Tenant-ID"] == str(tenant)
         assert request.headers["Authorization"] == "Bearer operator"
+        assert request.headers["X-Operator-Session"] == "admin"
         calls.append(json.loads(request.content))
         return replies.pop(0)
 
@@ -37,7 +38,7 @@ async def test_operator_edit_response_scope_and_errors(monkeypatch):
     replies.append(httpx.Response(200, json=scoped))
     result = await edit(tenant, "admin", user, Membership(), operation="membership")
     assert result == response
-    assert calls == [dict(tenant_id=str(tenant), actor="admin", user_id=str(user), **Membership().model_dump())]
+    assert calls == [dict(tenant_id=str(tenant), user_id=str(user), **Membership().model_dump())]
     for reply, status in [(httpx.Response(403), 403), (httpx.Response(404), 404),
                           (httpx.Response(409), 404), (httpx.Response(500), 503),
                           (httpx.Response(200, json=dict(scoped, tenant_id=str(uuid4()))), 503),

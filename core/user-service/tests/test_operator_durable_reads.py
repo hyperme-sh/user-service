@@ -126,11 +126,13 @@ async def test_audit_reads_committed_ban_and_lift_after_restart(console_store):
 async def test_operator_role_uses_plane_without_local_write(console_store, monkeypatch):
     s = console_store
     name = "g" * 255
+    monkeypatch.setattr(routes, "_bearer", lambda request: "tenant-session")
     calls = []
 
     async def post(query, caller, **kwargs):
         assert kwargs["token_env_var"] == "PLANE_USER_OPERATOR_EDIT_TOKEN"
-        assert query["actor"] == s.claims["sub"]
+        assert "actor" not in query
+        assert kwargs["operator_session"] == "tenant-session"
         assert query["reason"] == "support"
         assert query["tenant_id"] == str(s.tenant)
         assert query["user_id"] == str(s.user)

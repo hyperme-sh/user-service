@@ -584,13 +584,13 @@ async def directory_orgs(
 @router.post("/users/{user_id}/membership")
 async def edit_membership(request: Request, user_id: uuid.UUID, body: MembershipBody) -> dict:
     claims = await current_operator(request, require_support)
-    return await operator_directory.edit(_tenant(claims), _actor(claims), user_id, body, operation="membership")
+    return await operator_directory.edit(_tenant(claims), _bearer(request), user_id, body, operation="membership")
 
 
 @router.post("/users/{user_id}/role")
 async def edit_role(request: Request, user_id: uuid.UUID, body: RoleBody) -> dict:
     claims = await current_operator(request, require_support)
-    return await operator_directory.edit(_tenant(claims), _actor(claims), user_id, body, operation="role")
+    return await operator_directory.edit(_tenant(claims), _bearer(request), user_id, body, operation="role")
 
 
 @router.post("/suspend")

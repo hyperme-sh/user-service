@@ -2,7 +2,7 @@
 
 For [HM-041](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md),
 the operator membership and role routes retain the support check. User
-derives the actor and tenant from the authenticated session. It sends the
+forwards the authenticated tenant JWT in `X-Operator-Session` so Plane can verify the actor and tenant independently. User sends the
 target, edit and reason to [Plane](https://github.com/hyperme-sh/plane/pull/137)
 using `PLANE_USER_OPERATOR_EDIT_TOKEN`. Plane requires a live network admin,
 writes the audit record with the change and publishes membership changes
