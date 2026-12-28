@@ -389,6 +389,15 @@ async def password_reset(request: Request, body: MailBody) -> dict:
     return MailResult(sent=True, kind="password_reset", user_id=str(body.user_id)).public()
 
 
+async def _plane_operator_tenant(request: Request) -> uuid.UUID:
+    """Only for operations where Plane checks current network authority in the transaction."""
+    from user_service.authority_routes import enabled
+
+    verify = _session_claims if enabled() else require_support
+    claims = await asyncio.to_thread(verify, request)
+    return uuid.UUID(str(claims.get("tenant_id") or claims["https://spanopticon.dev/tenant_id"]))
+
+
 @router.get("/audit")
 async def list_audit(
     response: Response,
@@ -396,11 +405,9 @@ async def list_audit(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
 ) -> dict:
-    claims = await current_operator(request,require_console)
-    if not support_allowed(permissions_from_claims(claims)):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, SUPPORT_REQUIRED)
+    tenant = await _plane_operator_tenant(request)
     response.headers["Cache-Control"] = "no-store"
-    return await operator_history.read(_tenant(claims), _bearer(request), limit, offset)
+    return await operator_history.read(tenant, _bearer(request), limit, offset)
 
 
 @router.get("/peers")
@@ -575,14 +582,14 @@ async def directory_orgs(
 
 @router.post("/users/{user_id}/membership")
 async def edit_membership(request: Request, user_id: uuid.UUID, body: MembershipBody) -> dict:
-    claims = await current_operator(request, require_support)
-    return await operator_directory.edit(_tenant(claims), _bearer(request), user_id, body, operation="membership")
+    tenant = await _plane_operator_tenant(request)
+    return await operator_directory.edit(tenant, _bearer(request), user_id, body, operation="membership")
 
 
 @router.post("/users/{user_id}/role")
 async def edit_role(request: Request, user_id: uuid.UUID, body: RoleBody) -> dict:
-    claims = await current_operator(request, require_support)
-    return await operator_directory.edit(_tenant(claims), _bearer(request), user_id, body, operation="role")
+    tenant = await _plane_operator_tenant(request)
+    return await operator_directory.edit(tenant, _bearer(request), user_id, body, operation="role")
 
 
 @router.post("/suspend")

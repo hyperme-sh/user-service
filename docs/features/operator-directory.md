@@ -9,9 +9,17 @@ writes the audit record with the change and publishes membership changes
 through its outbox. An unavailable reference remains a public 404. A response
 for a different edit or tenant fails with 503. User does not retry writes.
 
-GET `/api/v1/operator/audit` retains the console and support checks. User
+GET `/api/v1/operator/audit` requires support access. User
 forwards the signed session to [Plane](https://github.com/hyperme-sh/plane/pull/139)
 with `PLANE_USER_OPERATOR_AUDIT_TOKEN`. It rejects wrong-tenant rows and
 mismatched pagination metadata. No local audit fallback is available.
 Other operator writes and portal controls still use local storage. Staged
 routing remains unchanged.
+
+With scoped authority enabled, User verifies the signed session and tenant.
+[Plane edits](https://github.com/hyperme-sh/plane/pull/137) and
+[Plane audit reads](https://github.com/hyperme-sh/plane/pull/139) each
+check active identities, the current network grant and tenant bans in the
+transaction. These three routes no longer query User Postgres for authority.
+Legacy mode additionally requires console and support permissions in User.
+Other operator routes retain their existing authorization path.
