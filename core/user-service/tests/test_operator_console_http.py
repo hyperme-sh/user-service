@@ -345,7 +345,7 @@ async def test_operator_organization_search(monkeypatch, case):
         assert response.json() == dict(items=[row])
 
 
-@pytest.mark.parametrize("path", ["session", "plugins", "plugins/unknown"])
+@pytest.mark.parametrize("path", ["session", "plugins", "plugins/unknown", "networks/catalog"])
 @pytest.mark.parametrize("case", ["allowed", "denied", "tenant", "subject"])
 async def test_scoped_console_metadata(monkeypatch, path, case):
     from fastapi import HTTPException
@@ -355,6 +355,13 @@ async def test_scoped_console_metadata(monkeypatch, path, case):
     monkeypatch.setattr(routes, "_db", lambda: pytest.fail("Unexpected local authority lookup"))
     headers = _headers(["operator:console"] if case == "denied" else [])
     tenant = headers["X-Tenant-ID"]
+    probes = []
+
+    def probe(url, *, fetch):
+        probes.append(url)
+        return True, "healthy"
+
+    monkeypatch.setattr(routes, "ping_health", probe)
     calls = []
 
     async def fetch(query, caller, **kwargs):
@@ -371,6 +378,7 @@ async def test_scoped_console_metadata(monkeypatch, path, case):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app()), base_url="http://test") as client:
         response = await client.get("/api/v1/operator/" + path, headers=headers)
     assert calls == ["operator/authority"]
+    assert len(probes) == (3 if path == "networks/catalog" and case == "allowed" else 0)
     expected = 404 if path == "plugins/unknown" else 200
     assert response.status_code == {"allowed": expected, "denied": 403}.get(case, 503)
     if response.status_code == 200:
@@ -379,6 +387,8 @@ async def test_scoped_console_metadata(monkeypatch, path, case):
             assert response.json()["sub"] == "operator-1"
             assert response.json()["operator_console"] is True
             assert response.json()["operator_support"] is True
+        elif path == "networks/catalog":
+            assert [card["name"] for card in response.json()["catalog"]] == ["turn", "oracles", "payments-access"]
         else:
             assert "plugins" in response.json()
 
@@ -438,3 +448,13 @@ async def test_peer_save_and_read(monkeypatch, case):
             if case == "ok":
                 assert reply.headers["cache-control"] == "no-store"
                 assert reply.json() == dict(items=[row])
+
+
+async def test_unscoped_catalog_still_requires_support(monkeypatch):
+    from user_service.interfaces.api import operator_routes as routes
+
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "0")
+    monkeypatch.setattr(routes, "ping_health", lambda *a, **kw: pytest.fail("Unauthorized probe"))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app()), base_url="http://test") as client:
+        response = await client.get("/api/v1/operator/networks/catalog", headers=_headers(["operator:console"]))
+    assert response.status_code == 403

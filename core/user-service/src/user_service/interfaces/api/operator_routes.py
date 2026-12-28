@@ -194,12 +194,12 @@ async def _persist_audit(row) -> None:
     await insert_audit(session, row)
 
 
-async def _console_metadata(request: Request, response: Response) -> dict:
+async def _console_metadata(request: Request, response: Response, *, legacy=require_console) -> dict:
     from user_service.authority_routes import enabled
 
     response.headers["Cache-Control"] = "no-store"
     if not enabled():
-        return await asyncio.to_thread(require_console, request)
+        return await asyncio.to_thread(legacy, request)
     claims = await asyncio.to_thread(_session_claims, request)
     tenant = uuid.UUID(str(claims.get("tenant_id") or claims["https://spanopticon.dev/tenant_id"]))
     await operator_directory.require_console_authority(tenant, _bearer(request), _actor(claims))
@@ -448,10 +448,10 @@ def _default_ping(url: str) -> tuple[bool, str]:
 
 
 @router.get("/networks/catalog")
-async def catalog_health(request: Request) -> dict:
+async def catalog_health(request: Request, response: Response) -> dict:
     """Catalog hop health. payments-access is not the Stripe case."""
 
-    await current_operator(request,require_support)
+    await _console_metadata(request, response, legacy=require_support)
     hops = [
         ("turn", "http://127.0.0.1:8012/health"),
         ("oracles", "http://127.0.0.1:8013/health"),
@@ -459,7 +459,7 @@ async def catalog_health(request: Request) -> dict:
     ]
     cards = []
     for name, url in hops:
-        ok, detail = ping_health(url.removesuffix("/health"), fetch=_default_ping)
+        ok, detail = await asyncio.to_thread(ping_health, url.removesuffix("/health"), fetch=_default_ping)
         cards.append({"name": name, "url": url, "up": ok, "detail": detail})
     return {
         "hypermesh_url": settings.hypermesh_url,
