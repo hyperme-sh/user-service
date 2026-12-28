@@ -998,14 +998,26 @@ async def test_operator_role_rejects_unavailable_role_without_mutation(
     monkeypatch.setattr(operator_routes, "require_support", lambda request: {
         "tenant_id": str(seed.ta), "sub": "operator-role-test",
     })
+    from fastapi import HTTPException
+    from user_service import operator_directory
+
+    requested = str(seed.rb if foreign else uuid.uuid4())
     user_id = uuid.uuid4()
+
+    async def reject_role(query, caller, **kwargs):
+        assert kwargs["operation"] == "operator/role"
+        assert query == dict(tenant_id=str(seed.ta), actor="operator-role-test", user_id=str(user_id),
+                             role_id=requested, reason="test invalid role refusal")
+        raise HTTPException(409, kwargs["errors"][409])
+
+    monkeypatch.setattr(operator_directory, "plane_post", reject_role)
     engine = create_engine(migrated_sync_url)
     try:
         with engine.begin() as connection:
             connection.execute(text("INSERT INTO users (id, tenant_id, email, first_name, last_name, gender, is_active, role_id) VALUES (:id, :tenant, :email, 'Role', 'Target', 'unspecified', true, :role)"),
                 {"id": user_id, "tenant": seed.ta, "email": f"{user_id}@example.com", "role": seed.ra})
         response = await http_client.post(f"/api/v1/operator/users/{user_id}/role",
-            headers=tenant_headers, json={"role_id": str(seed.rb if foreign else uuid.uuid4()),
+            headers=tenant_headers, json={"role_id": requested,
                                          "reason": "test invalid role refusal"})
         assert response.status_code == 404, response.text
         assert response.json()["detail"] == "Role not found"

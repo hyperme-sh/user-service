@@ -39,6 +39,7 @@ from controlplane_api.operator.plugins import plugin_by_id, plugin_registry
 from api.infrastructure.persistence.db_session import get_db_session
 from api.infrastructure.security.tenant_session_jwt import try_decode_tenant_session_jwt
 
+from user_service import operator_directory
 from user_service.scope_api import legacy_scope_guard
 
 router = APIRouter(prefix="/operator", tags=["operator"], dependencies=[Depends(legacy_scope_guard)])
@@ -582,60 +583,14 @@ async def directory_orgs(
 
 @router.post("/users/{user_id}/membership")
 async def edit_membership(request: Request, user_id: uuid.UUID, body: MembershipBody) -> dict:
-    claims = await current_operator(request,require_support)
-    session = _db()
-    if session is None:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "directory store unavailable")
-    from user_service.infrastructure.persistence.repos import (
-        SqlMembershipRepository, SqlUserRepository, SqlGroupRepository,
-    )
-
-    tenant_id = _tenant(claims)
-    user = await SqlUserRepository(session).get(tenant_id, user_id)
-    if user is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
-    group = await SqlGroupRepository(session).get_by_name(tenant_id, body.group_name)
-    if group is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Group not found")
-    membership = SqlMembershipRepository(session)
-    if body.op == "add":
-        if not await membership.exists(tenant_id, user_id, group.id):
-            await membership.add(tenant_id, user_id, group.id)
-    else:
-        await membership.remove(tenant_id, user_id, group.id)
-    audit = _audit(
-        claims,
-        action="membership",
-        target_kind="user",
-        target_id=str(user_id),
-        reason=body.reason,
-        detail={"group": body.group_name, "op": body.op},
-    )
-    await _persist_audit(audit)
-    return {"user_id": str(user_id), "group": body.group_name, "op": body.op}
+    claims = await current_operator(request, require_support)
+    return await operator_directory.edit(_tenant(claims), _actor(claims), user_id, body, operation="membership")
 
 
 @router.post("/users/{user_id}/role")
 async def edit_role(request: Request, user_id: uuid.UUID, body: RoleBody) -> dict:
-    claims = await current_operator(request,require_support)
-    session = _db()
-    if session is None:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "directory store unavailable")
-    from user_service.infrastructure.persistence.repos import SqlUserRepository
-
-    updated = await SqlUserRepository(session).set_role(_tenant(claims), user_id, body.role_id)
-    if updated is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
-    audit = _audit(
-        claims,
-        action="role",
-        target_kind="user",
-        target_id=str(user_id),
-        reason=body.reason,
-        detail={"role_id": str(body.role_id)},
-    )
-    await _persist_audit(audit)
-    return {"user_id": str(user_id), "role_id": str(body.role_id)}
+    claims = await current_operator(request, require_support)
+    return await operator_directory.edit(_tenant(claims), _actor(claims), user_id, body, operation="role")
 
 
 @router.post("/suspend")
