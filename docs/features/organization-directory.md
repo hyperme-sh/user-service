@@ -9,5 +9,15 @@ failures return 503. Missing detail returns 404.
 
 User retains authorization. The nightly binding requests only the declared
 organization and treats a missing match as an empty page. Non-admin members
-still use the restricted membership query. Organization creation and identity
-provider links remain local. Keep full rollout disabled pending those writes.
+still use the restricted membership query. Keep staged routing unchanged.
+
+Organization creation uses `PLANE_USER_ORG_CREATE_TOKEN`. The existing
+administrator checks and TEST fixture provisioning restriction run before
+the [Plane write](https://github.com/hyperme-sh/plane/pull/132).
+A duplicate legal name returns 409.
+
+User still normalizes each provider key and checks proof of control before
+linking. Link and unlink use `PLANE_USER_IDP_WRITE_TOKEN`. Sign-in matching
+and listing use `PLANE_USER_IDP_READ_TOKEN`. User rejects replies for another
+tenant, organization or provider key. A duplicate link returns 409 and
+a missing match returns 404. Storage failures return 503 without a SQL retry.

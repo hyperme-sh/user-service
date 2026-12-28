@@ -250,6 +250,20 @@ def organization_plane(monkeypatch, migrated_sync_url, request):
             items = [dict(row) for row in rows[start:start + query["limit"]]]
             return dict(query, items=items, total=len(rows))
 
+    from user_service import organization_links
+
+    async def create(query, caller, **kwargs):
+        assert kwargs["operation"] == "organization-create"
+        assert kwargs["token_env_var"] == "PLANE_USER_ORG_CREATE_TOKEN"
+        fields = dict(query, id=str(uuid.uuid4()))
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"), query)
+            db.execute(text("""
+                INSERT INTO organizations(id,tenant_id,legal_name) VALUES (:id,:tenant_id,:legal_name)
+            """), fields)
+        return fields
+
+    monkeypatch.setattr(organization_links, "plane_post", create)
     monkeypatch.setattr(organization_directory, "plane_post", post)
     try:
         yield
