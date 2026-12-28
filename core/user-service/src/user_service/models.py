@@ -84,24 +84,6 @@ class OperatorAudit(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-class OperatorPeer(Base):
-    """Another spanopticon recorded on this plane. Not a chain store."""
-
-    __tablename__ = "operator_peers"
-    __table_args__ = (Index("ix_operator_peers_tenant", "tenant_id"),)
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
-    tenant_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
-    )
-    display_name: Mapped[str] = mapped_column(String(256), nullable=False)
-    base_url: Mapped[str] = mapped_column(String(512), nullable=False)
-    peer_tenant_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    last_health_ok: Mapped[bool] = mapped_column(Boolean, nullable=False)
-    last_health_detail: Mapped[str] = mapped_column(String(500), nullable=False)
-    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-
-
 class OperatorMailQuota(Base):
     """Account-wide Mailgun month counter. Not tenant scoped. Limit is 10000."""
 
