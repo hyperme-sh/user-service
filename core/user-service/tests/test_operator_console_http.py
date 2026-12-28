@@ -381,3 +381,60 @@ async def test_scoped_console_metadata(monkeypatch, path, case):
             assert response.json()["operator_support"] is True
         else:
             assert "plugins" in response.json()
+
+
+@pytest.mark.parametrize("case", ["ok", "denied", "revoked", "foreign", "mismatch"])
+async def test_peer_save_and_read(monkeypatch, case):
+    from fastapi import HTTPException
+    from user_service.interfaces.api import operator_routes as routes
+
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
+    monkeypatch.setattr(routes, "_db", lambda: pytest.fail("Unexpected local peer access"))
+    headers = _headers([])
+    tenant = headers["X-Tenant-ID"]
+    fields = dict(display_name="Lab", base_url="https://peer.invalid", peer_tenant_id="external")
+    row = dict(fields, tenant_id=tenant, checked_at="2026-01-01T00:00:00+00:00", id=str(uuid.uuid4()),
+               last_health_ok=False, last_health_detail="offline")
+    calls = []
+
+    async def fetch(query, caller, **kwargs):
+        operation = kwargs["operation"]
+        calls.append(operation)
+        assert kwargs["operator_session"] == headers["Authorization"].split()[1]
+        assert query["tenant_id"] == tenant
+        if operation == "operator/authority":
+            if case == "denied":
+                raise HTTPException(403, kwargs["errors"][403])
+            return dict(tenant_id=tenant, subject="operator-1")
+        if operation == "operator/peers/save":
+            assert kwargs["token_env_var"] == "PLANE_USER_PEER_WRITE_TOKEN"
+            assert query == {k: v for k, v in row.items() if k not in ("id", "checked_at")}
+            if case == "revoked":
+                raise HTTPException(403, kwargs["errors"][403])
+            return dict(row, display_name="other") if case == "mismatch" else row
+        assert operation == "operator/peers/list"
+        assert kwargs["token_env_var"] == "PLANE_USER_PEER_READ_TOKEN"
+        item = dict(row, tenant_id=str(uuid.uuid4())) if case == "foreign" else row
+        return dict(items=[item], more=False, tenant_id=tenant)
+
+    def ping(url):
+        calls.append(url)
+        return False, "offline"
+
+    monkeypatch.setattr(routes, "_default_ping", ping)
+    monkeypatch.setattr(routes.operator_directory, "plane_post", fetch)
+    monkeypatch.setattr(routes.operator_peers, "plane_post", fetch)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app()), base_url="http://test") as client:
+        saved = await client.post("/api/v1/operator/peers", headers=headers, json=fields)
+        assert saved.status_code == {"denied": 403, "revoked": 403, "mismatch": 503}.get(case, 201)
+        if case == "denied":
+            assert calls == ["operator/authority"]
+            return
+        assert calls == ["operator/authority", "https://peer.invalid/health", "operator/peers/save"]
+        if saved.status_code == 201:
+            assert saved.json() == row
+            reply = await client.get("/api/v1/operator/peers", headers=headers)
+            assert reply.status_code == (503 if case == "foreign" else 200)
+            if case == "ok":
+                assert reply.headers["cache-control"] == "no-store"
+                assert reply.json() == dict(items=[row])
