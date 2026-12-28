@@ -152,3 +152,9 @@ Keep staged writes disabled. Before full rollout, verify the authoritative
 directory, the Plane User event relay and the write credential. The existing
 directory reads, operator edits and enrollment still depend on local storage.
 Do not split grants and revocations between independent directories.
+
+The staged app binds the shared identity settings before serving scoped
+requests. The identity-context endpoint verifies the Auth tenant session
+using the existing exchange settings and checks current membership through
+Plane. A rejected session cannot authorize a lease read. This path needs no
+User database connection or extra credential.

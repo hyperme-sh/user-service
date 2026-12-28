@@ -8,6 +8,11 @@ from fastapi.responses import JSONResponse
 def create_app():
     if any(os.getenv(key) for key in ("DATABASE_URL", "DATABASE_URL_FILE", "DATABASE_URL_SECRET_FILE")):
         raise ValueError("Staged Plane mode cannot use a database connection")
+    # Staged startup skips user_service.app, which normally loads the identity settings.
+    from controlplane_api.config import settings
+    from controlplane_identity.configuration import configure_identity
+
+    configure_identity(settings)
     app = FastAPI(title="User", docs_url=None, redoc_url=None, openapi_url=None)
 
     from controlplane_api.version import router as version_router
