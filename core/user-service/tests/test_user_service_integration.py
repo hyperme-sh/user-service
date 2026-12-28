@@ -99,6 +99,19 @@ def membership_plane(monkeypatch, migrated_sync_url):
         return {"id": str(key)}
 
     async def directory(query, caller, **kwargs):
+        if kwargs["operation"] == "group-create":
+            from fastapi import HTTPException
+            assert kwargs["token_env_var"] == "PLANE_USER_GROUP_CREATE_TOKEN"
+            with engine.begin() as db:
+                db.execute(text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"), query)
+                if not db.scalar(text("SELECT id FROM roles WHERE tenant_id=:tenant_id AND id=:role_id"), query):
+                    raise HTTPException(404, kwargs["errors"][404])
+                fields = dict(query, id=str(uuid.uuid4()))
+                db.execute(text("""
+                    INSERT INTO groups (id, tenant_id, role_id, name, description)
+                    VALUES (:id, :tenant_id, :role_id, :name, :description)
+                """), fields)
+                return fields
         assert kwargs["token_env_var"] == "PLANE_USER_GROUP_DIRECTORY_TOKEN"
         with engine.begin() as db:
             db.execute(text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"), query)
@@ -725,7 +738,7 @@ async def test_group_members_list_and_remove(
 
 @pytest.mark.asyncio
 async def test_invite_and_assign_forbidden_without_org_admin(
-    app, http_client, tenant_headers, seed
+    membership_plane, app, http_client, tenant_headers, seed
 ):
     ur = await http_client.post(
         "/api/v1/users",
@@ -925,7 +938,7 @@ async def test_stale_admin_cannot_create_groups_or_mutate_membership(http_client
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("foreign", [False, True])
-async def test_create_group_rejects_unavailable_role(http_client, tenant_headers, seed, foreign, migrated_sync_url):
+async def test_create_group_rejects_unavailable_role(membership_plane, http_client, tenant_headers, seed, foreign, migrated_sync_url):
     engine = create_engine(migrated_sync_url)
     try:
         with engine.begin() as connection:

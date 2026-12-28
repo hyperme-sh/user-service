@@ -107,3 +107,20 @@ async def search_groups(tenant_id, limit, offset, q):
         return GroupListPage(items=page.items, total=page.total, limit=limit, offset=offset)
     except ValueError:
         raise HTTPException(503, UNAVAILABLE, headers=NO_STORE) from None
+
+
+async def create_group(tenant_id, body):
+    unavailable = "Group creation unavailable"
+    fields = dict(body.model_dump(mode="json"), tenant_id=str(tenant_id))
+    raw = await plane_post(
+        fields, None, operation="group-create", token_env_var="PLANE_USER_GROUP_CREATE_TOKEN",
+        unavailable=unavailable, errors={404: "Role not found", 409: "Group already exists"},
+        max_bytes=32 * 1024,
+    )
+    try:
+        group = Group.model_validate(raw)
+        if not group.id.int or group.model_dump(mode="json", exclude={"id"}) != fields:
+            raise ValueError()
+        return group
+    except ValueError:
+        raise HTTPException(503, unavailable, headers=NO_STORE) from None
