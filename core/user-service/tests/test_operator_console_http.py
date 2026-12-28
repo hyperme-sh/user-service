@@ -458,3 +458,41 @@ async def test_unscoped_catalog_still_requires_support(monkeypatch):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app()), base_url="http://test") as client:
         response = await client.get("/api/v1/operator/networks/catalog", headers=_headers(["operator:console"]))
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize("case", ["ok", "denied", "missing", "foreign", "wrong-user", "uncleared"])
+async def test_clear_preference_uses_plane_once(monkeypatch, case):
+    from user_service.interfaces.api import operator_routes as routes
+
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
+    monkeypatch.setenv("PLANE_USER_OPERATOR_EDIT_TOKEN", "edit-token")
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.invalid")
+    monkeypatch.setattr(routes, "_db", lambda: pytest.fail("Unexpected local lookup"))
+    headers = _headers([], roles=["member"])
+    tenant, user = headers["X-Tenant-ID"], str(uuid.uuid4())
+    calls = []
+
+    def handle(request):
+        import json
+
+        calls.append(request)
+        assert request.url == "https://plane.invalid/api/v1/hypermesh/internal/user/operator/model-preference/clear"
+        assert request.headers["authorization"] == "Bearer edit-token"
+        assert request.headers["x-operator-session"] == headers["Authorization"].split()[1]
+        assert request.headers["x-tenant-id"] == tenant
+        assert json.loads(request.content) == dict(tenant_id=tenant, user_id=user, reason="support")
+        return httpx.Response({"denied": 403, "missing": 404}.get(case, 200), json=dict(
+            tenant_id=str(uuid.uuid4()) if case == "foreign" else tenant,
+            user_id=str(uuid.uuid4()) if case == "wrong-user" else user,
+            model_name="old" if case == "uncleared" else None,
+        ))
+
+    client_type = httpx.AsyncClient
+    async with client_type(transport=httpx.ASGITransport(app=_app()), base_url="http://test") as client:
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client_type(transport=httpx.MockTransport(handle), **kw))
+        response = await client.post(f"/api/v1/operator/users/{user}/model-preference/clear",
+                                     headers=headers, json={"reason": "support"})
+    assert len(calls) == 1
+    assert response.status_code == {"ok": 200, "denied": 403, "missing": 404}.get(case, 503)
+    if case == "ok":
+        assert response.json() == dict(user_id=user, model_name=None)

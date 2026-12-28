@@ -506,21 +506,9 @@ async def soft_delete_user(request: Request, user_id: uuid.UUID, body: ReasonBod
 async def clear_model_preference(request: Request, user_id: uuid.UUID, body: ReasonBody) -> dict:
     """Clear another user's model_name. Not a cert-suite edit."""
 
-    claims = await current_operator(request,require_support)
-    session = _db()
-    if session is not None:
-        from controlplane_tenancy.directory import clear_model_preference as clear_owned_preference
-
-        await clear_owned_preference(session, _tenant(claims), user_id)
-    audit = _audit(
-        claims,
-        action="clear_model_preference",
-        target_kind="user",
-        target_id=str(user_id),
-        reason=body.reason,
-    )
-    await _persist_audit(audit)
-    return {"user_id": str(user_id), "model_name": None}
+    tenant = await _plane_operator_tenant(request)
+    return await operator_directory.edit(tenant, _bearer(request), user_id, body,
+                                         operation="model-preference/clear")
 
 
 @router.get("/directory/users")

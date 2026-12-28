@@ -16,20 +16,26 @@ async def edit(tenant_id, session, user_id, body, *, operation):
     elif operation == "role":
         detail = dict(role_id=str(body.role_id))
         missing = "Role not found"
+    elif operation == "model-preference/clear":
+        detail = dict(model_name=None)
+        missing = None
     else:
         raise ValueError("Unknown operator edit")
     tenant = str(tenant_id)
     payload = dict(fields, tenant_id=tenant, user_id=str(user_id))
     unavailable = "Operator edit unavailable"
+    errors = {403: "Current network administrator required", 404: "User not found"}
+    if missing:
+        errors[409] = missing
     try:
         data = await plane_post(
             payload, None, operation="operator/" + operation,
             token_env_var="PLANE_USER_OPERATOR_EDIT_TOKEN", unavailable=unavailable,
-            errors={403: "Current network administrator required", 404: "User not found", 409: missing},
+            errors=errors,
             max_bytes=4096, operator_session=session,
         )
     except HTTPException as exc:
-        if exc.status_code == 409:
+        if missing and exc.status_code == 409:
             raise HTTPException(404, missing, headers=NO_STORE) from None
         raise
     expected = dict(detail, user_id=str(user_id))
