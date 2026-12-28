@@ -8,3 +8,6 @@ health request and sends its result once with `PLANE_USER_PEER_WRITE_TOKEN`.
 Plane verifies the session again and commits the peer and audit together.
 Reconcile uncertain outcomes through GET before retrying. Staged routes
 are unchanged.
+
+For a missing credential or invalid Plane origin, User logs the setting
+name without its value. The caller receives the existing 503 response.
