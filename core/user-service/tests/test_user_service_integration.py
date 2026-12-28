@@ -858,7 +858,8 @@ async def test_org_admin_links_only_the_idp_org_they_administer(
                 raise HTTPException(404, kwargs["errors"][404])
             return linked_rows[0]
         assert op == "organization-idp/unlink"
-        assert linked_rows.pop()["id"] == query["link_id"]
+        removed = linked_rows.pop()
+        assert removed["id"] == query["link_id"]
         return query
 
     monkeypatch.setattr(organization_links, "plane_post", provider_request)
