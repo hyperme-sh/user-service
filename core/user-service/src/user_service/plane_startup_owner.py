@@ -21,6 +21,10 @@ TENANT = "5554b4d4-13c6-56d8-82b5-8502cb6fa20f"
 PERSON = "994162c8-c946-59c5-8850-004b0dbe6e18"
 ORGANIZATION = uuid5(UUID(TENANT), "startup-nightly-organization:hyperme.sh")
 LEASE = str(uuid5(UUID(TENANT), "startup-nightly-lease:hyperme.sh"))
+CONTROL = "dc0c18ce-4f02-5cf7-9a0b-240d465d1ce9"
+CONTROL_ORG = UUID("d7413821-719a-56e3-a95c-cd7abf4ee8be")
+CONTROL_PERSON = "b24cd3a7-1c56-5504-8f67-6aa93f6f21e4"
+CONTROL_GENERATION = "gateway-control-v1"
 WRITER = "USER_STARTUP_TOKEN"
 READER = "USER_STARTUP_READ_TOKEN"
 BINDER = "AUTH_IDENTITY_OWNER_TOKEN"
@@ -62,7 +66,7 @@ def require_enabled():
         raise unavailable()
 
 
-def authorize(request, *allowed):
+def authorize(request, *allowed, tenant=TENANT):
     require_enabled()
     try:
         tokens = {name: token(name) for name in (WRITER, READER, BINDER, PLANE)}
@@ -78,7 +82,7 @@ def authorize(request, *allowed):
             auth[0].encode(), ("Bearer " + tokens[name]).encode()) for name in allowed):
         raise HTTPException(401, "Scoped credential required", headers=NO_STORE)
     tenants = request.headers.getlist("x-tenant-id")
-    if (tenants or (KEYS in allowed and request.method == "POST")) and tenants != [TENANT]:
+    if (tenants or (KEYS in allowed and request.method == "POST")) and tenants != [tenant]:
         raise HTTPException(403, "Tenant mismatch", headers=NO_STORE)
     return tokens[PLANE]
 
@@ -110,7 +114,7 @@ async def send(operation, body, credential):
                 url.scheme != "https" or not url.host or url.userinfo or url.path != "/" or url.query or url.fragment):
             raise ValueError()
         endpoint = url.copy_with(path="/api/v1/hypermesh/internal/user/startup/" + operation)
-        headers = {"Authorization": "Bearer " + credential, "X-Tenant-ID": TENANT, "Accept-Encoding": "identity"}
+        headers = {"Authorization": "Bearer " + credential, "X-Tenant-ID": body["tenant_id"] if operation == "scope" else TENANT, "Accept-Encoding": "identity"}
         async with asyncio.timeout(5), httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=5) as client:
             async with client.stream("POST", endpoint, headers=headers, json=body) as response:
                 if response.status_code in (403, 409):
@@ -162,8 +166,14 @@ async def bind(command: Bind, request: Request):
     return await person("bind", command, authorize(request, BINDER))
 
 
+def control_selection(command):
+    return (str(command.tenant_id) == CONTROL and command.organization_id == CONTROL_ORG
+            and command.subject == CONTROL_PERSON)
+
+
 async def membership(config, command, credential):
-    if (str(command.tenant_id) != TENANT or command.subject != config["binding"]["oidc"]["broker_subject"]
+    control = control_selection(command)
+    if not control and (str(command.tenant_id) != TENANT or command.subject != config["binding"]["oidc"]["broker_subject"]
             or not any(org["organization_id"] == str(command.organization_id)
                        for org in config["binding"]["organizations"].values())):
         return None
@@ -172,12 +182,14 @@ async def membership(config, command, credential):
     if result is None:
         return None
     if (not isinstance(result, dict) or result.get("role") not in ("admin", "member")
+            or (control and (result.get("role") != "member" or result.get("startup_lease_id") is not None))
             or result.get("can_purchase") is not False
             or result.get("startup_lease_id") not in (None, LEASE)
             or (result.get("startup_lease_id") and command.organization_id != ORGANIZATION)):
         raise unavailable()
     payload["manifest_sha256"] = payload.pop("mapping_sha256")
-    payload.update(user_id=command.subject, generation="startup-v1", network_id=config["owner"]["network_id"],
+    payload.update(user_id=command.subject, generation=CONTROL_GENERATION if control else "startup-v1",
+                   network_id=config["owner"]["network_id"],
                    role=result["role"], can_purchase=False, startup_lease_id=result.get("startup_lease_id"))
     if payload != result:
         raise unavailable()
@@ -186,7 +198,7 @@ async def membership(config, command, credential):
 
 @router.post("/startup/scope")
 async def scope(command: Scope, request: Request):
-    credential = authorize(request, READER)
+    credential = authorize(request, READER, tenant=CONTROL if control_selection(command) else TENANT)
     result = await membership(configuration(command.mapping_sha256), command, credential)
     if result:
         del result["startup_lease_id"]
@@ -201,13 +213,15 @@ async def capabilities(request: Request):
 
 @router.post("/key-authority")
 async def key_authority(body: key_facts.Query, request: Request):
-    credential = authorize(request, KEYS)
-    if (str(body.tenant_id) != TENANT or body.scope_kind != "organization" or body.scopes
-            or body.generation != "startup-v1" or body.purpose not in (None, "renter")):
+    control = control_selection(body)
+    credential = authorize(request, KEYS, tenant=CONTROL if control else TENANT)
+    generation = CONTROL_GENERATION if control else "startup-v1"
+    if (body.scope_kind != "organization" or body.scopes
+            or body.generation != generation or body.purpose not in (None, "renter")):
         raise HTTPException(403, "Startup renter authority required", headers=NO_STORE)
     config = configuration(body.manifest_sha256, mismatch=403)
     if (body.network_id != config["owner"]["network_id"]
-            or body.subject != config["binding"]["oidc"]["broker_subject"]):
+            or (not control and body.subject != config["binding"]["oidc"]["broker_subject"])):
         raise HTTPException(403, "Startup identity mismatch", headers=NO_STORE)
     command = Scope(mapping_sha256=body.manifest_sha256, subject=body.subject,
                     tenant_id=body.tenant_id, organization_id=body.organization_id)
@@ -215,6 +229,12 @@ async def key_authority(body: key_facts.Query, request: Request):
     if member is None:
         raise HTTPException(403, "Current membership required", headers=NO_STORE)
     result = body.model_dump(mode="json", exclude={"deployment_operation"})
+    if control:
+        allowed = (body.deployment_operation is None and
+                   ((body.operation == "read" and body.purpose is None)
+                    or (body.operation in ("mint", "use") and body.purpose == "renter")))
+        result.update(allowed=allowed, org_admin=False, observed_at=datetime.now(UTC).isoformat())
+        return JSONResponse(result, headers=NO_STORE)
     # Inventory remains readable for the other declared organizations so that
     # the scheduler can confirm isolation. Only the existing TEST lease can
     # authorize a renter key, never a purchase or another organization's key.

@@ -56,7 +56,7 @@ def staged(monkeypatch, tmp_path):
 
     def plane(request):
         assert request.headers["authorization"] == "Bearer plane"
-        assert request.headers["x-tenant-id"] == owner.TENANT
+        assert request.headers["x-tenant-id"] == json.loads(request.content).get("tenant_id", owner.TENANT)
         assert request.method == "POST"
         assert str(request.url).startswith("http://plane:8000/api/v1/hypermesh/internal/user/startup/")
         calls.append((request.url.path.split("/")[-1], json.loads(request.content)))
@@ -210,3 +210,27 @@ def test_checked_organization_session_is_identity_only(staged, monkeypatch):
     assert s.client.post("/api/v1/authority/billing-context", json=body, headers=headers()).status_code == 503
     s.replies.append(httpx.Response(200, content="null"))
     assert s.client.post(context, json=body, headers=headers()).status_code == 403
+
+
+def test_control_key_is_current_member_only(staged):
+    s = staged
+    selection = dict(subject=owner.CONTROL_PERSON, tenant_id=owner.CONTROL, organization_id=str(owner.CONTROL_ORG))
+    query = dict(s.query, **selection, generation=owner.CONTROL_GENERATION)
+    headers = {**bearer(SECRET), "X-Tenant-ID": owner.CONTROL}
+    grant = dict(s.grant, **selection, role="member", generation=owner.CONTROL_GENERATION,
+                 user_id=owner.CONTROL_PERSON, startup_lease_id=None)
+    for change in (dict(subject=owner.PERSON), dict(organization_id=str(owner.ORGANIZATION)),
+                   dict(generation="startup-v1"), dict(scopes=["admin"]), dict(purpose="service")):
+        assert s.client.post(KEY, headers=headers, json=dict(query, **change)).status_code == 403
+    assert not s.calls
+    for operation in ("mint", "use", "read", "manage"):
+        s.replies.append(httpx.Response(200, json=grant))
+        body = dict(query, operation=operation, purpose=None if operation == "read" else "renter")
+        result = s.client.post(KEY, headers=headers, json=body).json()
+        assert result["allowed"] == (operation != "manage")
+        assert result["org_admin"] is False
+    for change in (dict(role="admin"), dict(can_purchase=True), dict(startup_lease_id=owner.LEASE)):
+        s.replies.append(httpx.Response(200, json=dict(grant, **change)))
+        assert s.client.post(KEY, headers=headers, json=query).status_code == 503
+    s.replies.append(httpx.Response(200, content="null"))
+    assert s.client.post(KEY, headers=headers, json=query).status_code == 403
