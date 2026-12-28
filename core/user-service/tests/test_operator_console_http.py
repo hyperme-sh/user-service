@@ -221,7 +221,7 @@ async def test_scoped_audit_rejects_session_mismatch_before_plane(monkeypatch):
         assert (await client.get("/api/v1/operator/audit", headers=headers)).status_code == 403
 
 
-@pytest.mark.parametrize("case", ["ok", "tenant", "kind", "subject", "repeat", "revoked"])
+@pytest.mark.parametrize("case", ["ok", "tenant", "kind", "subject", "repeat", "earlier", "revoked"])
 async def test_ban_history_pages(monkeypatch, case):
     from fastapi import HTTPException
     from user_service import plane_operator_bans
@@ -249,7 +249,9 @@ async def test_ban_history_pages(monkeypatch, case):
             raise HTTPException(403, kwargs["errors"][403])
         final = dict(row, id=str(uuid.UUID(int=101)))
         final.update({"tenant": dict(tenant_id=str(uuid.uuid4())), "kind": dict(subject_kind="group"),
-                      "subject": dict(subject_id=str(uuid.uuid4())), "repeat": dict(id=str(uuid.UUID(int=1)))}.get(case, {}))
+                      "subject": dict(subject_id=str(uuid.uuid4())),
+                      "earlier": dict(created_at="2025-12-31T00:00:00Z"),
+                      "repeat": dict(id=str(uuid.UUID(int=1)))}.get(case, {}))
         return dict(tenant_id=tenant, items=[final], more=False)
 
     monkeypatch.setattr(plane_operator_bans, "plane_post", fetch)
@@ -259,4 +261,8 @@ async def test_ban_history_pages(monkeypatch, case):
     assert response.status_code == {"ok": 200, "revoked": 403}.get(case, 503)
     if case == "ok":
         assert response.headers["cache-control"] == "no-store"
-        assert [item["active"] for item in response.json()["items"]] == [False] * 100 + [True]
+        items = response.json()["items"]
+        assert [item["active"] for item in items] == [False] * 100 + [True]
+        assert items[0]["lifted_at"] == "2026-01-02T00:00:00+00:00"
+        assert items[-1] == dict(row, id=str(uuid.UUID(int=101)), active=True,
+                                 created_at="2026-01-01T00:00:00+00:00")

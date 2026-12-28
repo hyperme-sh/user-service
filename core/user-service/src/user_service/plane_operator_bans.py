@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 import httpx
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, field_validator
 
+from api.domain.operator.bans import BanRecord
 from user_service.plane_read import NO_STORE, plane_post, unique_fields
 from user_service.scope_api import legacy_scope_guard
 
@@ -148,7 +149,7 @@ def _append_page(page, query, items, seen, previous):
             raise ValueError()
         previous = position
         seen.add(row.id)
-        items.append(dict(row.model_dump(mode="json"), active=row.lifted_at is None))
+        items.append(BanRecord(**row.model_dump()).public())
     return previous
 
 
@@ -172,6 +173,7 @@ async def history(tenant, session, kind, subject):
                 previous = _append_page(page, query, items, seen, previous)
                 if not page.more:
                     return {"items": items}
-                query = dict(query, after={"id": items[-1]["id"], "created_at": items[-1]["created_at"]})
+                cursor = page.items[-1].model_dump(mode="json", include={"id", "created_at"})
+                query = dict(query, after=cursor)
     except (ValueError, TimeoutError):
         raise HTTPException(503, unavailable, headers=NO_STORE) from None
