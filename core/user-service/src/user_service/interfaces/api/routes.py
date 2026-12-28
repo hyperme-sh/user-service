@@ -40,7 +40,6 @@ from user_service.domain.dtos import (
 )
 from user_service.idp_links import PROVIDERS, normalize_external_key, proof_failure
 from user_service.infrastructure.persistence.repos import (
-    SqlGroupRepository,
     SqlMembershipRepository,
     SqlOrganizationIdpLinkRepository,
     SqlOrganizationRepository,
@@ -312,9 +311,7 @@ async def create_group(
     session: AsyncSession = Depends(get_db_session),
 ):
     await require_live_role_admin(session, tenant_id, me)
-    repo = SqlGroupRepository(session)
-    g = await repo.create(tenant_id, body.name, body.description, body.role_id)
-    return GroupResponse.model_validate(g)
+    return await group_directory.create_group(tenant_id, body)
 
 
 @router.get(

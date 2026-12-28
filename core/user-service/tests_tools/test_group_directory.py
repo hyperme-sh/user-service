@@ -76,3 +76,41 @@ async def test_directory_scope_pagination_and_failure(monkeypatch):
         with pytest.raises(HTTPException) as exc:
             await search_groups(tenant, 2, 1, " Team ")
         assert exc.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_create_group_validates_write_result(monkeypatch):
+    from user_service.domain.dtos import GroupCreateBody
+    from user_service.group_directory import create_group
+
+    tenant, role, group = uuid4(), uuid4(), uuid4()
+    body = GroupCreateBody(role_id=role, name="Team", description="x" * 2000)
+    fields = dict(body.model_dump(mode="json"), tenant_id=str(tenant))
+    result = dict(fields, id=str(group))
+    replies = []
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.invalid")
+    monkeypatch.setenv("PLANE_USER_GROUP_CREATE_TOKEN", "creator")
+
+    def handle(request):
+        assert request.url.path == "/api/v1/hypermesh/internal/user/group-create"
+        assert request.headers["Authorization"] == "Bearer creator"
+        assert request.headers["X-Tenant-ID"] == str(tenant)
+        assert json.loads(request.content) == fields
+        return replies.pop(0)
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handle), **kw))
+    replies.append(httpx.Response(200, json=result))
+    assert (await create_group(tenant, body)).id == group
+    for changes in [dict(tenant_id=str(uuid4())), dict(role_id=str(uuid4())), dict(name="other"),
+                    dict(id="invalid"), dict(description=None), dict(extra=True)]:
+        replies.append(httpx.Response(200, json={**result, **changes}))
+        with pytest.raises(HTTPException) as exc:
+            await create_group(tenant, body)
+        assert exc.value.status_code == 503
+    for status, expected in [(404, 404), (409, 409), (403, 503)]:
+        replies.append(httpx.Response(status))
+        with pytest.raises(HTTPException) as exc:
+            await create_group(tenant, body)
+        assert exc.value.status_code == expected
+    assert not replies

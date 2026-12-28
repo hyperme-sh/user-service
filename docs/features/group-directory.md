@@ -21,4 +21,11 @@ Full User also serves group detail and paginated search through
 with the same credential. User verifies the returned tenant, requested group
 or search parameters, page size and unique group IDs. Missing detail returns
 404. A failed search or inconsistent reply returns 503 without a local retry.
-Group creation and the existing live role check still use local persistence.
+The existing live role check still uses local persistence.
+
+After checking live administrator authority, full User sends group creation
+to [Plane](https://github.com/hyperme-sh/plane/pull/126) using
+`PLANE_USER_GROUP_CREATE_TOKEN`. It returns 201 only for a new group ID
+with the requested tenant, role, name and description. A missing or foreign
+role returns 404 and a duplicate name returns 409. User never retries a failed
+write locally. Operator assignment by name still uses the local repository.
