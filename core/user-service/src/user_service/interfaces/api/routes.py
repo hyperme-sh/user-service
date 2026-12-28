@@ -11,7 +11,7 @@ from controlplane_api.event_types import (
 )
 from api.common.portal_controls import GROUP_HOST, GROUP_RENTER, PortalControls, evaluate_portal_controls
 from user_service.outbox import publish_directory_event
-from user_service import group_directory
+from user_service import group_directory, organization_directory
 from user_service.membership_changes import change_membership
 from api.infrastructure.persistence.db_session import get_db_session
 from auth_service.schemas import AuthMeResponse
@@ -547,7 +547,12 @@ async def list_organizations(
         from user_service.scoped_authority import require as require_authority
         organization = uuid.UUID(binding['scope']['organization'])
         await require_authority(session, subject=me.sub, action='organization.read', tenant=tenant_id, organization=organization)
-        row = await SqlOrganizationRepository(session).get(tenant_id, organization)
+        try:
+            row = await organization_directory.detail(tenant_id, organization)
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            row = None
         matches = row is not None and (not q or q.lower() in row.legal_name.lower())
         return OrganizationListPage(items=[OrganizationResponse.model_validate(row)] if matches and offset == 0 else [],
                                     total=int(matches), limit=limit, offset=offset)
@@ -560,16 +565,7 @@ async def list_organizations(
                 session, tenant_id, me.sub, limit=limit, offset=offset, q=q,
             )
             return OrganizationListPage(items=[OrganizationResponse.model_validate(dict(row)) for row in rows],total=total,limit=limit,offset=offset)
-    repo = SqlOrganizationRepository(session)
-    orgs, total = await repo.list_paged(
-        tenant_id, offset=offset, limit=limit, q=q
-    )
-    return OrganizationListPage(
-        items=[OrganizationResponse.model_validate(o) for o in orgs],
-        total=total,
-        limit=limit,
-        offset=offset,
-    )
+    return await organization_directory.search(tenant_id, limit, offset, q)
 
 
 @router.get(
@@ -587,11 +583,7 @@ async def get_organization(
     if enabled():
         from user_service.scoped_authority import require
         await require(session,subject=me.sub,action='organization.read',tenant=tenant_id,organization=organization_id)
-    repo = SqlOrganizationRepository(session)
-    o = await repo.get(tenant_id, organization_id)
-    if o is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
-    return OrganizationResponse.model_validate(o)
+    return await organization_directory.detail(tenant_id, organization_id)
 
 
 @router.patch(

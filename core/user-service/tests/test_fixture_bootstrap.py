@@ -738,7 +738,7 @@ async def test_stale_actor_cannot_use_scoped_authority_after_user_ban(
 
 
 async def test_org_list_refuses_disabled_global_identity_with_stale_session(
-    empty_authority_owner, monkeypatch
+    empty_authority_owner, monkeypatch, organization_plane
 ):
     bootstrap(empty_authority_owner)
     monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")

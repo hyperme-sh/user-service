@@ -361,7 +361,7 @@ async def test_list_groups_pagination_and_search(membership_plane, http_client, 
 
 @pytest.mark.asyncio
 async def test_list_organizations_only_current_tenant(
-    http_client, tenant_headers, seed, migrated_sync_url
+    organization_plane, http_client, tenant_headers, seed, migrated_sync_url
 ):
     empty = await http_client.get("/api/v1/organizations", headers=tenant_headers)
     assert empty.status_code == 200
@@ -408,7 +408,7 @@ async def test_list_organizations_only_current_tenant(
 
 @pytest.mark.asyncio
 async def test_list_organizations_pagination_and_search(
-    http_client, tenant_headers
+    organization_plane, http_client, tenant_headers
 ):
     for i in range(3):
         r = await http_client.post(
