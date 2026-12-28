@@ -169,3 +169,53 @@ async def test_password_reset_requires_console_and_support(permissions):
         response = await client.post("/api/v1/operator/mail/password-reset", headers=_headers(permissions),
                                      json={"user_id": str(uuid.uuid4()), "email": "person@example.com", "reason": "request"})
         assert response.status_code == 403
+
+
+@pytest.mark.parametrize("action", ["role", "membership", "audit"])
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_scoped_operator_uses_plane_authority(monkeypatch, action, allowed):
+    from fastapi import HTTPException
+    from user_service.interfaces.api import operator_routes as routes
+
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
+    monkeypatch.setattr(routes, "_db", lambda: pytest.fail("Unexpected local authority lookup"))
+    headers = _headers([], roles=["member"])
+    tenant = headers["X-Tenant-ID"]
+    user = str(uuid.uuid4())
+    calls = []
+
+    async def fetch(query, caller, **kwargs):
+        calls.append(kwargs["operation"])
+        assert query["tenant_id"] == tenant
+        assert kwargs["operator_session"] == headers["Authorization"].split()[1]
+        if not allowed:
+            raise HTTPException(403, kwargs["errors"][403])
+        if action == "audit":
+            return dict(query, items=[])
+        if action == "role":
+            return dict(tenant_id=tenant, user_id=user, role_id=query["role_id"])
+        return dict(tenant_id=tenant, user_id=user, group=query["group_name"], op=query["op"])
+
+    adapter = routes.operator_history if action == "audit" else routes.operator_directory
+    monkeypatch.setattr(adapter, "plane_post", fetch)
+    transport = httpx.ASGITransport(app=_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        if action == "audit":
+            response = await client.get("/api/v1/operator/audit", headers=headers)
+        else:
+            fields = dict(role_id=str(uuid.uuid4())) if action == "role" else dict(group_name="team", op="add")
+            response = await client.post(f"/api/v1/operator/users/{user}/{action}", headers=headers,
+                                         json=dict(fields, reason="support request"))
+    assert response.status_code == (200 if allowed else 403)
+    assert calls == ["operator/" + action]
+
+
+async def test_scoped_audit_rejects_session_mismatch_before_plane(monkeypatch):
+    from user_service import operator_history
+
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
+    monkeypatch.setattr(operator_history, "plane_post", lambda *a, **kw: pytest.fail("Unexpected Plane request"))
+    headers = _headers(["operator:console", "operator:support"])
+    headers["X-Tenant-ID"] = str(uuid.uuid4())
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app()), base_url="http://test") as client:
+        assert (await client.get("/api/v1/operator/audit", headers=headers)).status_code == 403
