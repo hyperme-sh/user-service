@@ -574,20 +574,10 @@ async def directory_orgs(
     q: str | None = Query(default=None, max_length=256),
 ) -> dict:
     claims = await current_operator(request,require_support)
-    session = _db()
-    if session is None:
-        return {"items": [], "q": q}
-    from user_service.infrastructure.persistence.repos import SqlOrganizationRepository
+    from user_service import organization_directory
 
-    orgs, _total = await SqlOrganizationRepository(session).list_paged(
-        _tenant(claims), offset=0, limit=100, q=q
-    )
-    return {
-        "items": [
-            {"id": str(org.id), "legal_name": org.legal_name, "tenant_id": str(org.tenant_id)}
-            for org in orgs
-        ]
-    }
+    page = await organization_directory.search(_tenant(claims), 100, 0, q)
+    return {"items": [org.model_dump(mode="json") for org in page.items]}
 
 
 @router.post("/users/{user_id}/membership")

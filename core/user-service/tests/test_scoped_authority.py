@@ -543,7 +543,7 @@ async def test_member_listing_accepts_the_organization_session_issued_by_auth(au
 
 
 async def test_signed_org_selection_limits_even_two_current_memberships(
-    authority, authority_http
+    authority, authority_http, monkeypatch
 ):
     from auth_service import session_store
 
@@ -604,6 +604,13 @@ async def test_signed_org_selection_limits_even_two_current_memberships(
     from user_service.app import create_app
     import httpx
 
+    from user_service import organization_directory
+
+    async def detail(tenant, organization):
+        assert (tenant, organization) == (s.tenant, s.org)
+        return dict(tenant_id=tenant, id=organization, legal_name="Selected")
+
+    monkeypatch.setattr(organization_directory, "detail", detail)
     app = create_app(test_event_sink=[])
     app.state.session_maker = s.maker
     async with httpx.AsyncClient(

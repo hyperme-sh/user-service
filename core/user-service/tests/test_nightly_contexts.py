@@ -56,7 +56,9 @@ async def test_native_organization_read_refuses_foreign_tenant_before_database()
             await list_organizations(tenant_id=uuid.uuid4(),me=AuthMeResponse(sub=subject),session=None,limit=50,offset=0,q=None)
 
 
-async def test_native_organization_discovery_accepts_original_provider_claims_and_checks_membership(empty_authority_owner,monkeypatch):
+async def test_native_organization_discovery_accepts_original_provider_claims_and_checks_membership(
+    empty_authority_owner, monkeypatch, organization_plane
+):
     from user_service.app import create_app
     from auth_service import deps as native_auth
     bootstrap(empty_authority_owner)

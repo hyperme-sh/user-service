@@ -218,3 +218,41 @@ def empty_authority_owner(migrated_sync_url):
         with root.begin() as db:
             db.exec_driver_sql(f'DROP SCHEMA "{name}" CASCADE');db.exec_driver_sql(f'DROP ROLE "{name}"')
         root.dispose()
+
+
+@pytest.fixture
+def organization_plane(monkeypatch, migrated_sync_url, request):
+    """Serve the private directory projection from the disposable fixture."""
+    from fastapi import HTTPException
+    from user_service import organization_directory
+
+    owner = "empty_authority_owner" in request.fixturenames
+    engine = request.getfixturevalue("empty_authority_owner") if owner else create_engine(migrated_sync_url)
+
+    async def post(query, caller, **kwargs):
+        assert kwargs["token_env_var"] == "PLANE_USER_ORG_DIRECTORY_TOKEN"
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"), query)
+            if kwargs["operation"] == "organization-detail":
+                row = db.execute(text("""
+                    SELECT id, tenant_id, legal_name FROM organizations
+                    WHERE tenant_id=:tenant_id AND id=:organization_id
+                """), query).mappings().one_or_none()
+                if row is None:
+                    raise HTTPException(404, kwargs["errors"][404])
+                return dict(row)
+            assert kwargs["operation"] == "organization-search"
+            rows = db.execute(text("""
+                SELECT id, tenant_id, legal_name FROM organizations
+                WHERE tenant_id=:tenant_id AND legal_name ILIKE :term ORDER BY legal_name, id
+            """), dict(query, term="%" + (query["q"] or "").strip() + "%")).mappings().all()
+            start = query["offset"]
+            items = [dict(row) for row in rows[start:start + query["limit"]]]
+            return dict(query, items=items, total=len(rows))
+
+    monkeypatch.setattr(organization_directory, "plane_post", post)
+    try:
+        yield
+    finally:
+        if not owner:
+            engine.dispose()
