@@ -148,6 +148,10 @@ async def current_operator(request,legacy):
         raise HTTPException(403,'Current network administrator required')
     from controlplane_tenancy.tenant_guc import set_current_tenant_id_guc
     await set_current_tenant_id_guc(session,tenant)
+    return _network_grant_claims(claims)
+
+
+def _network_grant_claims(claims):
     # Operator capabilities follow the explicit current network grant, never
     # tenant role labels or an old permissions claim on a retained session.
     return {**claims,'permissions':sorted([CONSOLE,SUPPORT,PROGRAM,RESOLVE])}
@@ -190,9 +194,21 @@ async def _persist_audit(row) -> None:
     await insert_audit(session, row)
 
 
+async def _console_metadata(request: Request, response: Response) -> dict:
+    from user_service.authority_routes import enabled
+
+    response.headers["Cache-Control"] = "no-store"
+    if not enabled():
+        return await asyncio.to_thread(require_console, request)
+    claims = await asyncio.to_thread(_session_claims, request)
+    tenant = uuid.UUID(str(claims.get("tenant_id") or claims["https://spanopticon.dev/tenant_id"]))
+    await operator_directory.require_console_authority(tenant, _bearer(request), _actor(claims))
+    return _network_grant_claims(dict(claims, tenant_id=str(tenant)))
+
+
 @router.get("/session")
-async def operator_session(request: Request) -> dict:
-    claims = await current_operator(request,require_console)
+async def operator_session(request: Request, response: Response) -> dict:
+    claims = await _console_metadata(request, response)
     perms = sorted(permissions_from_claims(claims))
     return {
         "tenant_id": str(_tenant(claims)),
@@ -206,14 +222,14 @@ async def operator_session(request: Request) -> dict:
 
 
 @router.get("/plugins")
-async def operator_plugins(request: Request) -> dict:
-    await current_operator(request,require_console)
+async def operator_plugins(request: Request, response: Response) -> dict:
+    await _console_metadata(request, response)
     return {"plugins": plugin_registry()}
 
 
 @router.get("/plugins/{plugin_id}")
-async def operator_plugin(request: Request, plugin_id: str) -> dict:
-    await current_operator(request,require_console)
+async def operator_plugin(request: Request, response: Response, plugin_id: str) -> dict:
+    await _console_metadata(request, response)
     row = plugin_by_id(plugin_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown plugin")

@@ -343,3 +343,41 @@ async def test_operator_organization_search(monkeypatch, case):
     if case == "ok":
         assert response.headers["cache-control"] == "no-store"
         assert response.json() == dict(items=[row])
+
+
+@pytest.mark.parametrize("path", ["session", "plugins", "plugins/unknown"])
+@pytest.mark.parametrize("case", ["allowed", "denied", "tenant", "subject"])
+async def test_scoped_console_metadata(monkeypatch, path, case):
+    from fastapi import HTTPException
+    from user_service.interfaces.api import operator_routes as routes
+
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
+    monkeypatch.setattr(routes, "_db", lambda: pytest.fail("Unexpected local authority lookup"))
+    headers = _headers(["operator:console"] if case == "denied" else [])
+    tenant = headers["X-Tenant-ID"]
+    calls = []
+
+    async def fetch(query, caller, **kwargs):
+        assert query == dict(tenant_id=tenant)
+        assert kwargs["operator_session"] == headers["Authorization"].split()[1]
+        assert kwargs["token_env_var"] == "PLANE_USER_OPERATOR_DIRECTORY_TOKEN"
+        calls.append(kwargs["operation"])
+        if case == "denied":
+            raise HTTPException(403, kwargs["errors"][403])
+        return dict(tenant_id=str(uuid.uuid4()) if case == "tenant" else tenant,
+                    subject="other" if case == "subject" else "operator-1")
+
+    monkeypatch.setattr(routes.operator_directory, "plane_post", fetch)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app()), base_url="http://test") as client:
+        response = await client.get("/api/v1/operator/" + path, headers=headers)
+    assert calls == ["operator/authority"]
+    expected = 404 if path == "plugins/unknown" else 200
+    assert response.status_code == {"allowed": expected, "denied": 403}.get(case, 503)
+    if response.status_code == 200:
+        assert response.headers["cache-control"] == "no-store"
+        if path == "session":
+            assert response.json()["sub"] == "operator-1"
+            assert response.json()["operator_console"] is True
+            assert response.json()["operator_support"] is True
+        else:
+            assert "plugins" in response.json()
