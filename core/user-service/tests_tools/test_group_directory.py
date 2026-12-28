@@ -5,7 +5,7 @@ from fastapi import HTTPException
 import httpx
 import pytest
 
-from user_service.group_directory import group_members, user_groups
+from user_service.group_directory import group_detail, group_members, search_groups, user_groups
 
 
 @pytest.mark.asyncio
@@ -52,3 +52,27 @@ async def test_directory_scope_pagination_and_failure(monkeypatch):
         with pytest.raises(HTTPException) as exc:
             await user_groups(tenant, user)
         assert exc.value.status_code == status
+
+    replies.append(httpx.Response(200, json=item))
+    assert (await group_detail(tenant, group)).id == group
+    assert calls[-1] == ("/api/v1/hypermesh/internal/user/group-detail",
+                         dict(tenant_id=str(tenant), group_id=str(group)))
+    for response, status in [(httpx.Response(404), 404),
+                             (httpx.Response(200, json=dict(item, id=str(uuid4()))), 503),
+                             (httpx.Response(200, json=dict(item, tenant_id=str(uuid4()))), 503)]:
+        replies.append(response)
+        with pytest.raises(HTTPException) as exc:
+            await group_detail(tenant, group)
+        assert exc.value.status_code == status
+
+    query = dict(tenant_id=str(tenant), limit=2, offset=1, q=" Team ")
+    page = dict(query, total=2, items=[item])
+    replies.append(httpx.Response(200, json=page))
+    assert (await search_groups(tenant, 2, 1, " Team ")).items[0].id == group
+    assert calls[-1] == ("/api/v1/hypermesh/internal/user/group-search", query)
+    for changes in [dict(q="other"), dict(total=-1), dict(offset=0), dict(items=[]),
+                    dict(items=[item, item], total=3), dict(items=[dict(item, tenant_id=str(uuid4()))])]:
+        replies.append(httpx.Response(200, json={**page, **changes}))
+        with pytest.raises(HTTPException) as exc:
+            await search_groups(tenant, 2, 1, " Team ")
+        assert exc.value.status_code == 503
