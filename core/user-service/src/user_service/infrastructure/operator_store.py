@@ -82,22 +82,6 @@ async def insert_audit(session: AsyncSession, row: OperatorAuditRow) -> None:
     await session.flush()
 
 
-async def active_user_bans(
-    session: AsyncSession, tenant_id: uuid.UUID, user_ids: list[uuid.UUID]
-) -> dict[uuid.UUID, BanRecord]:
-    if not user_ids:
-        return {}
-    rows = await session.scalars(
-        select(OperatorBan).where(
-            OperatorBan.tenant_id == tenant_id,
-            OperatorBan.subject_kind == "user",
-            OperatorBan.subject_id.in_(user_ids),
-            OperatorBan.lifted_at.is_(None),
-        ).execution_options(populate_existing=True)
-    )
-    return {row.subject_id: _ban_record(row) for row in rows}
-
-
 async def insert_peer(session: AsyncSession, row: PeerRecord) -> None:
     session.add(
         OperatorPeer(
