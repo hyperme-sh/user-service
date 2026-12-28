@@ -26,7 +26,7 @@ async def edit(tenant_id, actor, user_id, body, *, operation):
             payload, None, operation="operator/" + operation,
             token_env_var="PLANE_USER_OPERATOR_EDIT_TOKEN", unavailable=unavailable,
             errors={403: "Current network administrator required", 404: "User not found", 409: missing},
-            max_bytes=2048,
+            max_bytes=4096,
         )
     except HTTPException as exc:
         if exc.status_code == 409:
