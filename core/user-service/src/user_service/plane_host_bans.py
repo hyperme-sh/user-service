@@ -76,6 +76,27 @@ async def registration_bans(body: RegistrationQuery, request: Request, response:
             or HOST_SUBJECT not in body.users or not body.request_id.int
             or not all(key.int for key in (*body.users, *body.groups))):
         raise HTTPException(403, "TEST host registration scope mismatch", headers=NO_STORE)
+    return await staged_decision(body, response, caller)
+
+
+class StartupQuery(RegistrationQuery):
+    users: list[UUID] = Field(min_length=1, max_length=1)
+    groups: list[UUID] = Field(max_length=0)
+
+
+@router.post("/internal/host-authority/startup-bans", response_model=Facts, response_model_exclude_none=True)
+async def startup_bans(body: StartupQuery, request: Request, response: Response,
+                       caller: str = Depends(registration_caller)):
+    from user_service.plane_startup_owner import PERSON, TENANT
+
+    if (os.getenv("STARTUP_IDENTITY_ENABLED") != "1" or not body.request_id.int
+            or str(body.tenant_id) != TENANT or request.headers.getlist("x-tenant-id") != [TENANT]
+            or str(body.users[0]) != PERSON):
+        raise HTTPException(403, "TEST startup scope mismatch", headers=NO_STORE)
+    return await staged_decision(body, response, caller)
+
+
+async def staged_decision(body: RegistrationQuery, response: Response, caller: str):
     query = body.model_dump(mode="json", exclude={"version", "operation"})
     banned = await predicate(query, caller, test_registration=True)
     response.headers.update(NO_STORE)
