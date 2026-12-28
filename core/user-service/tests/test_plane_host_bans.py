@@ -201,3 +201,19 @@ def test_startup_ban_is_only_for_the_exact_renter(registration, monkeypatch, ban
     assert reply.status_code == 200 and reply.headers["cache-control"] == "no-store"
     assert reply.json()["banned"] is banned
     assert len(s.seen) == 1
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+def test_lab_bans_only_one_device_and_exact_owner(registration, blocked):
+    s = registration
+    s.query.update(users=[HOST_SUBJECT], groups=[], devices=[str(uuid4())])
+    url = PATH + "/lab-bans"
+    result = dict(request_id=s.query["request_id"], tenant_id=HOST_TENANT, banned=blocked)
+    s.replies.append(httpx.Response(200, json=result))
+    reply = s.client.post(url, headers=s.headers, json=s.query)
+    assert reply.status_code == 200 and reply.json()["banned"] is blocked
+    assert reply.headers["cache-control"] == "no-store"
+    for change in (dict(users=[str(uuid4())]), dict(groups=[str(uuid4())]), dict(devices=[]),
+                   dict(devices=[str(uuid4()), str(uuid4())]), dict(tenant_id=str(uuid4()))):
+        assert s.client.post(url, headers=s.headers, json={**s.query, **change}).status_code in (403, 422)
+    assert len(s.seen) == 1
