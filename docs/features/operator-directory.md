@@ -49,3 +49,8 @@ current network grant on each request. User checks the returned tenant and
 subject against the signed session before exposing console capabilities.
 Legacy mode keeps its console check. Metadata responses cannot be cached.
 No write accepts this read result as authorization.
+
+With scoped authority enabled, GET `/api/v1/operator/networks/catalog`
+checks the current network grant through Plane before probing any catalog
+hop. A denied or mismatched response stops all probes. The unscoped route
+continues to require support permission.
