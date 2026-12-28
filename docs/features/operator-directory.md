@@ -60,3 +60,8 @@ reason and signed session to [Plane](https://github.com/hyperme-sh/plane/pull/18
 using the directory edit token. User verifies the returned tenant, user and
 null model name. An unknown or deleted user returns 404. User sends one
 request and never clears preferences or writes audit rows locally.
+
+POST `/api/v1/operator/users/{user_id}/soft-delete` sends one signed edit
+to [Plane](https://github.com/hyperme-sh/plane/pull/188). User verifies the
+tenant, user, timestamp and ban status before returning the result. Plane
+owns deactivation and audit. A soft delete neither creates nor lifts a ban.

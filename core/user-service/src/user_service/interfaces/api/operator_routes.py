@@ -9,7 +9,6 @@ from controlplane_api.config import settings
 
 import asyncio
 import uuid
-from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, APIRouter, HTTPException, Query, Request, Response, status
@@ -472,34 +471,8 @@ async def catalog_health(request: Request, response: Response) -> dict:
 async def soft_delete_user(request: Request, user_id: uuid.UUID, body: ReasonBody) -> dict:
     """Soft-delete is not a ban and does not write operator_bans."""
 
-    claims = await current_operator(request,require_support)
-    session = _db()
-    deleted_at = datetime.now(UTC).isoformat()
-    if session is not None:
-        from user_service.infrastructure.persistence.repos import SqlUserRepository
-
-        ok = await SqlUserRepository(session).soft_delete(_tenant(claims), user_id)
-        if not ok:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
-    if session is not None:
-        from user_service.infrastructure.operator_store import active_ban
-
-        banned = await active_ban(session, _tenant(claims), "user", user_id) is not None
-    else:
-        banned = ban_book().active_row(_tenant(claims), "user", user_id) is not None
-    audit = _audit(
-        claims,
-        action="soft_delete",
-        target_kind="user",
-        target_id=str(user_id),
-        reason=body.reason,
-    )
-    await _persist_audit(audit)
-    return {
-        "user_id": str(user_id),
-        "deleted_at": deleted_at,
-        "banned": banned,
-    }
+    tenant = await _plane_operator_tenant(request)
+    return await operator_directory.soft_delete(tenant, _bearer(request), user_id, body.reason)
 
 
 @router.post("/users/{user_id}/model-preference/clear")
