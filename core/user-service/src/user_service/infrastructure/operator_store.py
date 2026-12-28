@@ -1,4 +1,4 @@
-"""Durable operator bans, audit and peers within the caller transaction.
+"""Durable operator bans and audit within the caller transaction.
 
 Database-backed ban operations never use process-local books as authority.
 """
@@ -14,8 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.domain.operator.audit import OperatorAuditRow
 from api.domain.operator.bans import BanError, BanRecord
-from api.domain.operator.peers import PeerRecord
-from user_service.models import OperatorAudit, OperatorBan, OperatorPeer
+from user_service.models import OperatorAudit, OperatorBan
 
 
 async def insert_ban(session: AsyncSession, row: BanRecord) -> None:
@@ -77,22 +76,6 @@ async def insert_audit(session: AsyncSession, row: OperatorAuditRow) -> None:
             reason=row.reason,
             detail=dict(row.detail),
             created_at=row.created_at,
-        )
-    )
-    await session.flush()
-
-
-async def insert_peer(session: AsyncSession, row: PeerRecord) -> None:
-    session.add(
-        OperatorPeer(
-            id=row.id,
-            tenant_id=row.tenant_id,
-            display_name=row.display_name,
-            base_url=row.base_url,
-            peer_tenant_id=row.peer_tenant_id,
-            last_health_ok=row.last_health_ok,
-            last_health_detail=row.last_health_detail,
-            checked_at=row.checked_at,
         )
     )
     await session.flush()

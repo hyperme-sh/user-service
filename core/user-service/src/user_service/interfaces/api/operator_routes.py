@@ -34,12 +34,12 @@ from api.domain.operator.mail import (
     mail_quota,
     prepare_ban_notice,
 )
-from api.domain.operator.peers import peer_book, ping_health
+from api.domain.operator.peers import ping_health
 from controlplane_api.operator.plugins import plugin_by_id, plugin_registry
 from api.infrastructure.persistence.db_session import get_db_session
 from api.infrastructure.security.tenant_session_jwt import try_decode_tenant_session_jwt
 
-from user_service import operator_directory, operator_history, operator_search, plane_operator_bans
+from user_service import operator_directory, operator_history, operator_peers, operator_search, plane_operator_bans
 from user_service.scope_api import legacy_scope_guard
 
 router = APIRouter(prefix="/operator", tags=["operator"], dependencies=[Depends(legacy_scope_guard)])
@@ -418,39 +418,23 @@ async def list_audit(
 
 
 @router.get("/peers")
-async def list_peers(request: Request) -> dict:
-    claims = await current_operator(request,require_support)
-    rows = peer_book().for_tenant(_tenant(claims))
-    return {"items": [row.public() for row in rows]}
+async def list_peers(request: Request, response: Response) -> dict:
+    tenant = await _plane_operator_tenant(request)
+    response.headers["Cache-Control"] = "no-store"
+    return await operator_peers.listing(tenant, _bearer(request))
 
 
 @router.post("/peers", status_code=status.HTTP_201_CREATED)
-async def save_peer(request: Request, body: PeerBody) -> dict:
-    claims = await current_operator(request,require_support)
-    ok, detail = ping_health(body.base_url, fetch=_default_ping)
-    row = peer_book().save(
-        tenant_id=_tenant(claims),
-        display_name=body.display_name,
-        base_url=body.base_url,
-        peer_tenant_id=body.peer_tenant_id,
-        health_ok=ok,
-        health_detail=detail,
-    )
-    session = _db()
-    if session is not None:
-        from user_service.infrastructure.operator_store import insert_peer
-
-        await insert_peer(session, row)
-    audit = _audit(
-        claims,
-        action="peer_save",
-        target_kind="peer",
-        target_id=str(row.id),
-        reason=body.display_name,
-        detail={"health": "up" if ok else "down"},
-    )
-    await _persist_audit(audit)
-    return row.public()
+async def save_peer(request: Request, body: PeerBody, response: Response) -> dict:
+    claims = await _plane_operator_claims(request)
+    tenant, session = _tenant(claims), _bearer(request)
+    response.headers["Cache-Control"] = "no-store"
+    if not all(value.strip() for value in (body.display_name, body.base_url, body.peer_tenant_id)):
+        raise HTTPException(422, "Peer fields cannot be blank")
+    # Verify authority before the existing health check. Plane checks again at commit.
+    await operator_directory.require_console_authority(tenant, session, _actor(claims))
+    ok, detail = await asyncio.to_thread(ping_health, body.base_url.strip(), fetch=_default_ping)
+    return await operator_peers.save(tenant, session, body, ok, detail)
 
 
 def _default_ping(url: str) -> tuple[bool, str]:
