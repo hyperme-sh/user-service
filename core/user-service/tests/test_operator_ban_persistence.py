@@ -142,7 +142,7 @@ async def test_concurrent_lifts_have_one_committed_winner(migrated_postgres):
 
 
 @pytest.mark.asyncio
-async def test_directory_and_soft_delete_use_durable_bans(migrated_postgres, monkeypatch):
+async def test_soft_delete_uses_durable_bans(migrated_postgres, monkeypatch):
     from controlplane_db.models import User
     from sqlalchemy.engine import make_url
     engine = create_async_engine(make_url(migrated_postgres).set(drivername='postgresql+asyncpg'))
@@ -165,17 +165,12 @@ async def test_directory_and_soft_delete_use_durable_bans(migrated_postgres, mon
         ban_book().clear()
         async with maker() as session:
             monkeypatch.setattr(routes, '_db', lambda: session)
-            listed = await routes.directory_users(None, q=None, limit=50, offset=0)
-            assert {row['active_ban']['id'] for row in listed['items']} == {ban['id'] for ban in bans}
             deleted = await routes.soft_delete_user(None, first, routes.ReasonBody(reason='remove profile'))
             assert deleted['banned'] is True
             await routes.lift_ban(None, uuid.UUID(bans[1]['id']), routes.LiftBody(reason='resolved'))
             await session.commit()
         async with maker() as session:
             monkeypatch.setattr(routes, '_db', lambda: session)
-            listed = await routes.directory_users(None, q=None, limit=50, offset=0)
-            assert len(listed['items']) == 1
-            assert listed['items'][0]['active_ban'] is None
             deleted = await routes.soft_delete_user(None, second, routes.ReasonBody(reason='remove profile'))
             assert deleted['banned'] is False
     finally:

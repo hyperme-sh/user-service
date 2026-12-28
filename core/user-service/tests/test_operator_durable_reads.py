@@ -52,55 +52,24 @@ async def console_store(migrated_sync_url, monkeypatch):
         await engine.dispose()
 
 
-async def directory():
-    return await routes.directory_users(None, q=None, limit=50, offset=0)
+async def test_uncommitted_lift_rolls_back(console_store):
+    from user_service.infrastructure.operator_store import active_ban
 
-
-async def test_directory_reads_committed_bans_after_restart_and_lift(console_store):
     s = console_store
     async with s.maker() as session:
         s.bind(session)
         created = await routes.create_ban(None, routes.BanBody(
             subject_kind="user", subject_id=s.user, reason="durable user ban"))
-        await routes.create_ban(None, routes.BanBody(
-            subject_kind="group", subject_id=s.second, reason="different subject kind"))
-        s.claims["tenant_id"] = str(s.other)
-        await routes.create_ban(None, routes.BanBody(
-            subject_kind="user", subject_id=s.user, reason="different tenant"))
         await session.commit()
-    s.claims["tenant_id"] = str(s.tenant)
     ban_book().clear()
-    # A stale local cache must neither mask the durable ban nor fabricate one.
-    ban_book().ban(tenant_id=s.tenant, subject_kind="user", subject_id=s.second,
-                   reason="stale local entry", created_by="old-worker")
     async with s.maker() as session:
         s.bind(session)
-        page = await directory()
-        users = {row["id"]: row for row in page["items"]}
-        assert set(users) == {str(s.user), str(s.second)}
-        assert page["total"] == 2
-        assert users[str(s.user)]["active_ban"]["id"] == created["id"]
-        assert users[str(s.second)]["active_ban"] is None
-        assert users[str(s.user)]["active_ban"]["reason"] == "durable user ban"
-        # Reads must not commit caller-owned writes.
         await routes.lift_ban(None, uuid.UUID(created["id"]), routes.LiftBody(reason="not committed"))
-        assert next(row for row in (await directory())["items"] if row["id"] == str(s.user))["active_ban"] is None
+        assert await active_ban(session, s.tenant, "user", s.user) is None
         await session.rollback()
     async with s.maker() as session:
-        s.bind(session)
-        assert next(row for row in (await directory())["items"] if row["id"] == str(s.user))["active_ban"] is not None
-        await routes.lift_ban(None, uuid.UUID(created["id"]), routes.LiftBody(reason="resolved"))
-        await session.commit()
-    ban_book().clear()
-    ban_book().ban(tenant_id=s.tenant, subject_kind="user", subject_id=s.user,
-                   reason="stale after lift", created_by="old-worker")
-    async with s.maker() as session:
-        s.bind(session)
-        assert all(row["active_ban"] is None for row in (await directory())["items"])
-        s.claims["tenant_id"] = str(s.other)
-        foreign = await directory()
-        assert [row["id"] for row in foreign["items"]] == [str(s.foreign_user)]
-        assert foreign["items"][0]["active_ban"] is None
+        ban = await active_ban(session, s.tenant, "user", s.user)
+        assert str(ban.id) == created["id"]
 
 
 async def stored_rows(session, tenant):
@@ -184,21 +153,17 @@ async def test_audit_obeys_caller_transaction_visibility(console_store, commit):
 
 
 @pytest.mark.parametrize("query", ["no-such-user", "x" * 256])
-async def test_empty_directory_does_not_promote_local_lookup_diagnostics(console_store, query):
+async def test_empty_directory_does_not_promote_local_lookup_diagnostics(console_store, query, monkeypatch):
+    from fastapi import Response
+
     s = console_store
+    monkeypatch.setattr(routes, "_bearer", lambda request: "session")
+
+    async def empty(payload, caller, **kwargs):
+        return dict(payload, items=[], total=0)
+
+    monkeypatch.setattr(routes.operator_search, "plane_post", empty)
+    page = await routes.directory_users(None, Response(), q=query)
+    assert page == dict(items=[], total=0, limit=50, offset=0)
     async with s.maker() as session:
-        s.bind(session)
-        page = await routes.directory_users(None, q=query, limit=50, offset=0)
-        assert page["items"] == [] and page["total"] == 0
-        await session.commit()
-    operator_audit().clear()
-    async with s.maker() as session:
-        s.bind(session)
         assert await stored_rows(session, s.tenant) == []
-
-
-async def test_no_session_directory_is_empty(monkeypatch):
-    claims = {"tenant_id": str(uuid.uuid4()), "permissions": ["operator:console", "operator:support"]}
-    monkeypatch.setattr(routes, "require_support", lambda request: claims)
-    monkeypatch.setattr(routes, "_db", lambda: None)
-    assert (await directory())["items"] == []

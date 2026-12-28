@@ -266,3 +266,43 @@ async def test_ban_history_pages(monkeypatch, case):
         assert items[0]["lifted_at"] == "2026-01-02T00:00:00+00:00"
         assert items[-1] == dict(row, id=str(uuid.UUID(int=101)), active=True,
                                  created_at="2026-01-01T00:00:00+00:00")
+
+
+@pytest.mark.parametrize("case", ["ok", "foreign", "subject", "kind", "lifted", "deleted", "extra", "total", "denied"])
+async def test_operator_user_search(monkeypatch, case):
+    from fastapi import HTTPException
+    from user_service.interfaces.api import operator_routes as routes
+
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
+    monkeypatch.setattr(routes, "_db", lambda: pytest.fail("Unexpected local lookup"))
+    headers = _headers([])
+    tenant = headers["X-Tenant-ID"]
+    user = str(uuid.uuid4())
+    ban = dict(id=str(uuid.uuid4()), subject_kind="user", subject_id=user, tenant_id=tenant,
+               subject_label=None, reason="fixture", created_by="admin", created_at="2026-01-01T00:00:00Z",
+               lifted_at=None, lifted_by=None, lift_reason=None)
+    member = dict(id=user, tenant_id=tenant, first_name="A", last_name="B", gender="unknown",
+                  email="member@example.org", is_active=True, role_id=None, deleted_at=None,
+                  sociacl_attributes=None, active_ban=ban)
+    ban.update({"subject": dict(subject_id=str(uuid.uuid4())), "kind": dict(subject_kind="group"),
+                "lifted": dict(lifted_at="2026-01-02T00:00:00Z")}.get(case, {}))
+    member.update({"foreign": dict(tenant_id=str(uuid.uuid4())), "deleted": dict(deleted_at="2026-01-01T00:00:00Z"),
+                   "extra": dict(keycloak_sub="unexpected")}.get(case, {}))
+
+    async def fetch(query, caller, **kwargs):
+        assert kwargs["operator_session"] == headers["Authorization"].split()[1]
+        assert kwargs["operation"] == "operator/users"
+        assert kwargs["token_env_var"] == "PLANE_USER_OPERATOR_DIRECTORY_TOKEN"
+        assert query == dict(tenant_id=tenant, q="member", limit=2, offset=1)
+        if case == "denied":
+            raise HTTPException(403, kwargs["errors"][403])
+        return dict(query, total=0 if case == "total" else 2, items=[member])
+
+    monkeypatch.setattr(routes.operator_search, "plane_post", fetch)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app()), base_url="http://test") as client:
+        response = await client.get("/api/v1/operator/directory/users?q=member&limit=2&offset=1", headers=headers)
+    assert response.status_code == {"ok": 200, "denied": 403}.get(case, 503)
+    if case == "ok":
+        assert response.headers["cache-control"] == "no-store"
+        expected = dict(member, active_ban=dict(ban, active=True, created_at="2026-01-01T00:00:00+00:00"))
+        assert response.json() == dict(items=[expected], limit=2, offset=1, total=2)

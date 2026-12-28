@@ -39,7 +39,7 @@ from controlplane_api.operator.plugins import plugin_by_id, plugin_registry
 from api.infrastructure.persistence.db_session import get_db_session
 from api.infrastructure.security.tenant_session_jwt import try_decode_tenant_session_jwt
 
-from user_service import operator_directory, operator_history, plane_operator_bans
+from user_service import operator_directory, operator_history, operator_search, plane_operator_bans
 from user_service.scope_api import legacy_scope_guard
 
 router = APIRouter(prefix="/operator", tags=["operator"], dependencies=[Depends(legacy_scope_guard)])
@@ -376,13 +376,17 @@ async def password_reset(request: Request, body: MailBody) -> dict:
     return MailResult(sent=True, kind="password_reset", user_id=str(body.user_id)).public()
 
 
-async def _plane_operator_tenant(request: Request) -> uuid.UUID:
+async def _plane_operator_claims(request: Request) -> dict:
     """Only for operations where Plane checks current network authority in the transaction."""
     from user_service.authority_routes import enabled
 
     verify = _session_claims if enabled() else require_support
     claims = await asyncio.to_thread(verify, request)
-    return uuid.UUID(str(claims.get("tenant_id") or claims["https://spanopticon.dev/tenant_id"]))
+    return {**claims, "tenant_id": claims.get("tenant_id") or claims["https://spanopticon.dev/tenant_id"]}
+
+
+async def _plane_operator_tenant(request: Request) -> uuid.UUID:
+    return _tenant(await _plane_operator_claims(request))
 
 
 @router.get("/audit")
@@ -522,29 +526,14 @@ async def clear_model_preference(request: Request, user_id: uuid.UUID, body: Rea
 @router.get("/directory/users")
 async def directory_users(
     request: Request,
-    q: str | None = Query(default=None, max_length=256),
-    limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    response: Response,
+    q: Annotated[str | None, Query(max_length=256)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
 ) -> dict:
-    claims = await current_operator(request,require_support)
-    session = _db()
-    if session is None:
-        return {"items": [], "total": 0, "limit": limit, "offset": offset, "q": q}
-    from user_service.infrastructure.persistence.repos import SqlUserRepository
-    from user_service.infrastructure.operator_store import active_user_bans
-    from user_service.interfaces.api.routes import _user_to_response
-
-    users, total = await SqlUserRepository(session).list_active_paged(
-        _tenant(claims), offset=offset, limit=limit, q=q
-    )
-    bans = await active_user_bans(session, _tenant(claims), [user.id for user in users])
-    items = []
-    for user in users:
-        payload = _user_to_response(user).model_dump(mode="json")
-        ban = bans.get(user.id)
-        payload["active_ban"] = None if ban is None else ban.public()
-        payload["deleted_at"] = user.deleted_at.isoformat() if user.deleted_at else None
-        items.append(payload)
+    claims = await _plane_operator_claims(request)
+    response.headers["Cache-Control"] = "no-store"
+    page = await operator_search.search(_tenant(claims), _bearer(request), q, limit, offset)
     _audit(
         claims,
         action="lookup",
@@ -552,7 +541,7 @@ async def directory_users(
         target_id=q or "*",
         reason="directory search",
     )
-    return {"items": items, "total": total, "limit": limit, "offset": offset}
+    return page
 
 
 @router.get("/directory/organizations")

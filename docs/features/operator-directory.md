@@ -29,3 +29,10 @@ with the signed session and `PLANE_USER_BAN_HISTORY_TOKEN`. User combines
 ordered pages and verifies tenant, subject filters and progress before
 returning active and lifted records. A failed page stops the request
 without returning partial history. This applies to the full service only.
+
+GET `/api/v1/operator/directory/users` uses
+[Plane search](https://github.com/hyperme-sh/plane/pull/156) with the
+operator session and `PLANE_USER_OPERATOR_DIRECTORY_TOKEN`. User checks
+the returned tenant, page, public fields and active ban for each subject.
+Lookup diagnostics remain local. Plane failures never produce an empty
+success response. The staged runtime is unchanged.
