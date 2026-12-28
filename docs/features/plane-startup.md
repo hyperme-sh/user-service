@@ -158,3 +158,12 @@ requests. The identity-context endpoint verifies the Auth tenant session
 using the existing exchange settings and checks current membership through
 Plane. A rejected session cannot authorize a lease read. This path needs no
 User database connection or extra credential.
+
+## TEST Host membership probe
+
+Only an unchanged existing membership returns success. The loopback probe
+exits with 20 for a valid empty lookup, 21 for denied service authorization,
+22 for another HTTP failure, 23 for a nonempty negative control, 24 for
+unexpected confirmation, 25 for changed membership and 26 for transport
+failure. Other failures return 1. No failure prints response data. An empty
+lookup stops before confirmation and never grants membership.
