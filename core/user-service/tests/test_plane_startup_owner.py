@@ -16,6 +16,7 @@ BASE = "/api/v1/internal/"
 START = BASE + "startup/"
 KEY = BASE + "key-authority"
 SECRET = "a" * 64
+SESSION_SECRET = "unit-test-organization-session-secret-12345"
 
 
 def bearer(token):
@@ -76,6 +77,15 @@ def staged(monkeypatch, tmp_path):
     query = dict(version=1, request_id=str(uuid4()), subject=subject, tenant_id=owner.TENANT,
                  organization_id=str(owner.ORGANIZATION), network_id="hyperme.sh", scope_kind="organization",
                  generation="startup-v1", manifest_sha256=digest, operation="mint", purpose="renter", scopes=[])
+    # Other suites import the full app at collection time. Reproduce a fresh
+    # staged process and exercise the actual identity settings proxy.
+    from controlplane_api import config as api_config
+    from controlplane_identity import configuration
+
+    monkeypatch.setenv("API_KEY_EXCHANGE_JWT_SECRET", SESSION_SECRET)
+    monkeypatch.delenv("API_KEY_EXCHANGE_JWT_SECRET_PREVIOUS", raising=False)
+    monkeypatch.setattr(api_config, "settings", api_config.Settings(_env_file=None))
+    monkeypatch.setattr(configuration, "_configured", None)
     with TestClient(create_app()) as client:
         yield SimpleNamespace(client=client, calls=calls, replies=replies, person=person, scope=scope,
                               grant=grant, query=query, command=command, bind=bind)
@@ -171,9 +181,7 @@ def test_checked_organization_session_is_identity_only(staged, monkeypatch):
     from controlplane_identity.security import tenant_session_jwt as session
 
     s = staged
-    secret = "unit-test-organization-session-secret-12345"
     monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
-    monkeypatch.setattr(session, "api_key_exchange_secrets", lambda: [secret])
     context = "/api/v1/authority/identity-context"
     check = "/api/v1/authority/check"
     body = dict(version=1, request_id=str(uuid4()), tenant_id=owner.TENANT)
@@ -183,7 +191,7 @@ def test_checked_organization_session_is_identity_only(staged, monkeypatch):
                   scope_generation="startup-v1", scope_manifest_sha256=s.command["mapping_sha256"])
 
     def headers(**changes):
-        signed = jwt.encode(dict(claims, **changes), secret, algorithm=session.ALG)
+        signed = jwt.encode(dict(claims, **changes), SESSION_SECRET, algorithm=session.ALG)
         return {**bearer(signed), "X-Tenant-ID": owner.TENANT}
 
     for change in (dict(sub=str(uuid4())), dict(organization_id=str(uuid4())), dict(smoke_session=True),
