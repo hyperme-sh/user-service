@@ -102,3 +102,18 @@ async def staged_decision(body: RegistrationQuery, response: Response, caller: s
     response.headers.update(NO_STORE)
     return Facts(request_id=body.request_id, tenant_id=body.tenant_id, operation="bans",
                  observed_at=datetime.now(UTC), banned=banned)
+
+
+class LabQuery(RegistrationQuery):
+    users: list[UUID] = Field(min_length=1, max_length=1)
+    groups: list[UUID] = Field(max_length=0)
+    devices: list[UUID] = Field(min_length=1, max_length=1)
+
+
+@router.post("/internal/host-authority/lab-bans", response_model=Facts, response_model_exclude_none=True)
+async def lab_bans(body: LabQuery, request: Request, response: Response,
+                   caller: str = Depends(registration_caller)):
+    if (body.tenant_id != HOST_TENANT or request.headers.getlist("x-tenant-id") != [str(HOST_TENANT)]
+            or body.users != [HOST_SUBJECT] or not body.request_id.int or not body.devices[0].int):
+        raise HTTPException(403, "TEST lab device scope mismatch", headers=NO_STORE)
+    return await staged_decision(body, response, caller)
