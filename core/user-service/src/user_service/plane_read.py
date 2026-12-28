@@ -30,8 +30,12 @@ async def plane_post(query, caller, *, operation, token_env_var, unavailable, er
         headers = {"Authorization": "Bearer " + token, "X-Tenant-ID": query["tenant_id"],
                    "Accept-Encoding": "identity"}
         if operator_session is not None:
-            if (operation not in ("operator/role", "operator/membership")
-                    or token_env_var != "PLANE_USER_OPERATOR_EDIT_TOKEN"
+            allowed = {
+                "operator/role": "PLANE_USER_OPERATOR_EDIT_TOKEN",
+                "operator/membership": "PLANE_USER_OPERATOR_EDIT_TOKEN",
+                "operator/audit": "PLANE_USER_OPERATOR_AUDIT_TOKEN",
+            }
+            if (operation not in allowed or allowed[operation] != token_env_var
                     or not operator_session or operator_session == token):
                 raise ValueError()
             headers["X-Operator-Session"] = operator_session

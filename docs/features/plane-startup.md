@@ -159,6 +159,17 @@ using the existing exchange settings and checks current membership through
 Plane. A rejected session cannot authorize a lease read. This path needs no
 User database connection or extra credential.
 
+## Synthetic TEST renter ban lookup
+
+For the scheduled startup checkout-principal read, staged User accepts
+`POST /api/v1/internal/host-authority/startup-bans` only for the declared
+startup tenant and person with no group or device subjects. It requires
+startup identity enabled and the same TEST issuer and separate service
+credentials as the registration reader. It queries Plane's active-ban
+operation and returns the bound decision with caching disabled. A missing
+decision fails closed. The registration endpoint retains its original scope.
+This check does not enroll a device or initiate payment.
+
 ## TEST Host membership probe
 
 Only an unchanged existing membership returns success. The loopback probe

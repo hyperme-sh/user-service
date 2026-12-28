@@ -108,7 +108,7 @@ def registration(monkeypatch):
         assert request.method == "POST"
         assert request.url == "http://plane:8000/api/v1/hypermesh/internal/user/active-ban"
         assert request.headers["Authorization"] == "Bearer " + "b" * 64
-        assert request.headers["X-Tenant-ID"] == HOST_TENANT
+        assert request.headers["X-Tenant-ID"] == query["tenant_id"]
         assert json.loads(request.content) == {
             k: v for k, v in query.items() if k not in ("operation", "version")
         }
@@ -176,3 +176,28 @@ def test_standard_host_authority_remains_https_only(staged, monkeypatch):
     monkeypatch.setenv("HYPERMESH_PLANE_URL", "http://plane:8000")
     assert staged.client.post(PATH, headers=staged.headers, json=staged.query).status_code == 503
     assert not staged.seen
+
+
+@pytest.mark.parametrize("banned", [True, False])
+def test_startup_ban_is_only_for_the_exact_renter(registration, monkeypatch, banned):
+    from user_service.plane_startup_owner import PERSON, TENANT
+
+    s = registration
+    path = PATH + "/startup-bans"
+    s.query.update(tenant_id=TENANT, users=[PERSON], groups=[])
+    s.headers["X-Tenant-ID"] = TENANT
+    monkeypatch.setenv("STARTUP_IDENTITY_ENABLED", "0")
+    assert s.client.post(path, headers=s.headers, json=s.query).status_code == 403
+    monkeypatch.setenv("STARTUP_IDENTITY_ENABLED", "1")
+    for changes in (dict(tenant_id=HOST_TENANT), dict(users=[HOST_SUBJECT]), dict(users=[PERSON, PERSON]),
+                    dict(groups=[str(uuid4())]), dict(devices=[str(uuid4())]), dict(operation="member")):
+        assert s.client.post(path, headers=s.headers, json=s.query | changes).status_code in (403, 422)
+    assert s.client.post(path, json=s.query).status_code == 401
+    assert s.client.post(REGISTRATION, headers=s.headers, json=s.query).status_code == 422
+    assert not s.seen
+    result = dict(request_id=s.query["request_id"], tenant_id=TENANT, banned=banned)
+    s.replies.append(httpx.Response(200, json=result))
+    reply = s.client.post(path, headers=s.headers, json=s.query)
+    assert reply.status_code == 200 and reply.headers["cache-control"] == "no-store"
+    assert reply.json()["banned"] is banned
+    assert len(s.seen) == 1

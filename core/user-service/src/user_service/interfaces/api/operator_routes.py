@@ -12,7 +12,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import Depends, APIRouter, HTTPException, Query, Request, status
+from fastapi import Depends, APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,7 +39,7 @@ from controlplane_api.operator.plugins import plugin_by_id, plugin_registry
 from api.infrastructure.persistence.db_session import get_db_session
 from api.infrastructure.security.tenant_session_jwt import try_decode_tenant_session_jwt
 
-from user_service import operator_directory
+from user_service import operator_directory, operator_history
 from user_service.scope_api import legacy_scope_guard
 
 router = APIRouter(prefix="/operator", tags=["operator"], dependencies=[Depends(legacy_scope_guard)])
@@ -391,24 +391,16 @@ async def password_reset(request: Request, body: MailBody) -> dict:
 
 @router.get("/audit")
 async def list_audit(
+    response: Response,
     request: Request,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
 ) -> dict:
     claims = await current_operator(request,require_console)
     if not support_allowed(permissions_from_claims(claims)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, SUPPORT_REQUIRED)
-    tenant_id = _tenant(claims)
-    session = _db()
-    if session is not None:
-        from user_service.infrastructure.operator_store import list_audit as stored_audit
-
-        rows = await stored_audit(session, tenant_id, limit=limit, offset=offset)
-    else:
-        rows = sorted(operator_audit().for_tenant(tenant_id),
-                      key=lambda row: (row.created_at, row.id), reverse=True)
-        rows = rows[offset:offset + limit]
-    return {"items": [row.public() for row in rows], "limit": limit, "offset": offset}
+    response.headers["Cache-Control"] = "no-store"
+    return await operator_history.read(_tenant(claims), _bearer(request), limit, offset)
 
 
 @router.get("/peers")
