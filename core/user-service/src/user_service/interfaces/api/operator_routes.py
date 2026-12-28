@@ -547,12 +547,14 @@ async def directory_users(
 @router.get("/directory/organizations")
 async def directory_orgs(
     request: Request,
-    q: str | None = Query(default=None, max_length=256),
+    response: Response,
+    q: Annotated[str | None, Query(max_length=256)] = None,
 ) -> dict:
-    claims = await current_operator(request,require_support)
     from user_service import organization_directory
 
-    page = await organization_directory.search(_tenant(claims), 100, 0, q)
+    tenant = await _plane_operator_tenant(request)
+    response.headers["Cache-Control"] = "no-store"
+    page = await organization_directory.operator_search(tenant, _bearer(request), q)
     return {"items": [org.model_dump(mode="json") for org in page.items]}
 
 
