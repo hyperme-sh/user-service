@@ -54,3 +54,9 @@ With scoped authority enabled, GET `/api/v1/operator/networks/catalog`
 checks the current network grant through Plane before probing any catalog
 hop. A denied or mismatched response stops all probes. The unscoped route
 continues to require support permission.
+
+POST `/api/v1/operator/users/{user_id}/model-preference/clear` forwards the
+reason and signed session to [Plane](https://github.com/hyperme-sh/plane/pull/186)
+using the directory edit token. User verifies the returned tenant, user and
+null model name. An unknown or deleted user returns 404. User sends one
+request and never clears preferences or writes audit rows locally.
