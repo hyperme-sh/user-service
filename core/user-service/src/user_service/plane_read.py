@@ -1,11 +1,13 @@
 """Bounded, authenticated Plane POST requests for User operations."""
 import asyncio
 import json
+import logging
 import os
 
 from fastapi import HTTPException
 import httpx
 
+logger = logging.getLogger(__name__)
 NO_STORE = {"Cache-Control": "no-store"}
 
 
@@ -16,16 +18,35 @@ def unique_fields(pairs):
     return fields
 
 
-async def plane_post(query, caller, *, operation, token_env_var, unavailable, errors=None, test_registration=False, max_bytes=1024, operator_session=None):
-    origin = os.getenv("HYPERMESH_PLANE_URL") or os.getenv("PLANE_SERVICE_URL") or ""
-    token = os.getenv(token_env_var, "").strip()
+def plane_url(operation, token_env_var, test_registration):
+    primary = os.getenv("HYPERMESH_PLANE_URL")
+    setting = "HYPERMESH_PLANE_URL" if primary else "PLANE_SERVICE_URL"
+    origin = primary or os.getenv("PLANE_SERVICE_URL", "")
+    if not origin.strip():
+        logger.error("Missing Plane origin in HYPERMESH_PLANE_URL or PLANE_SERVICE_URL")
+        raise ValueError()
     try:
         url = httpx.URL(origin.strip())
         private_host_bans = (test_registration and operation == "active-ban"
                              and token_env_var == "PLANE_USER_BANS_TOKEN"
                              and origin == "http://plane:8000")
-        if (not token or caller == "Bearer " + token or (url.scheme != "https" and not private_host_bans)
+        if ((url.scheme != "https" and not private_host_bans)
                 or not url.host or url.userinfo or url.query or url.fragment or url.path != "/"):
+            raise ValueError()
+    except (ValueError, httpx.InvalidURL):
+        logger.error("Invalid Plane origin in %s", setting)
+        raise
+    return url
+
+
+async def plane_post(query, caller, *, operation, token_env_var, unavailable, errors=None, test_registration=False, max_bytes=1024, operator_session=None):
+    token = os.getenv(token_env_var, "").strip()
+    if not token:
+        logger.error("Missing Plane credential in %s", token_env_var)
+        raise HTTPException(503, unavailable, headers=NO_STORE)
+    try:
+        url = plane_url(operation, token_env_var, test_registration)
+        if caller == "Bearer " + token:
             raise ValueError()
         headers = {"Authorization": "Bearer " + token, "X-Tenant-ID": query["tenant_id"],
                    "Accept-Encoding": "identity"}
