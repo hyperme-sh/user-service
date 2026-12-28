@@ -60,6 +60,7 @@ async def _pages(tenant, session):
     query = dict(tenant_id=str(tenant))
     previous = None
     seen = set()
+    items = []
     while True:
         raw = await _post(query, session, "operator/peers/list", "PLANE_USER_PEER_READ_TOKEN")
         page = Page.model_validate(raw)
@@ -71,9 +72,9 @@ async def _pages(tenant, session):
                 raise ValueError()
             seen.add(row.id)
             previous = position
-            yield row.public()
+            items.append(row.public())
         if not page.more:
-            return
+            return items
         cursor = page.items[-1].model_dump(mode="json", include={"checked_at", "id"})
         query = dict(query, after=cursor)
 
@@ -81,6 +82,6 @@ async def _pages(tenant, session):
 async def listing(tenant, session):
     try:
         async with asyncio.timeout(15):
-            return {"items": [item async for item in _pages(tenant, session)]}
+            return {"items": await _pages(tenant, session)}
     except (ValueError, TimeoutError):
         raise HTTPException(503, UNAVAILABLE, headers=NO_STORE) from None
