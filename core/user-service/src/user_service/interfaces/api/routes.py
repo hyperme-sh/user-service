@@ -3,7 +3,6 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from controlplane_api.event_types import (
@@ -11,7 +10,7 @@ from controlplane_api.event_types import (
 )
 from api.common.portal_controls import GROUP_HOST, GROUP_RENTER, PortalControls, evaluate_portal_controls
 from user_service.outbox import publish_directory_event
-from user_service import group_directory, organization_directory
+from user_service import group_directory, organization_directory, organization_links
 from user_service.membership_changes import change_membership
 from api.infrastructure.persistence.db_session import get_db_session
 from auth_service.schemas import AuthMeResponse
@@ -41,8 +40,6 @@ from user_service.domain.dtos import (
 from user_service.idp_links import PROVIDERS, normalize_external_key, proof_failure
 from user_service.infrastructure.persistence.repos import (
     SqlMembershipRepository,
-    SqlOrganizationIdpLinkRepository,
-    SqlOrganizationRepository,
     SqlRoleRepository,
     SqlUserRepository,
 )
@@ -360,16 +357,6 @@ def _require_org_admin(me: AuthMeResponse) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization admin required")
 
 
-def _link_response(link) -> OrganizationIdpLinkResponse:
-    return OrganizationIdpLinkResponse(
-        id=link.id,
-        tenant_id=link.tenant_id,
-        organization_id=link.organization_id,
-        provider=link.provider,
-        external_key=link.external_key,
-    )
-
-
 @router.get(
     "/organizations/idp-match",
     response_model=OrganizationIdpLinkResponse,
@@ -378,16 +365,14 @@ def _link_response(link) -> OrganizationIdpLinkResponse:
 async def match_organization_for_sign_in(
     me: AuthMeResponse = Depends(get_current_user),
     tenant_id: uuid.UUID = Depends(require_matched_tenant),
-    session: AsyncSession = Depends(get_db_session),
 ) -> OrganizationIdpLinkResponse:
     """Enterprise this sign-in's identity-provider org is linked to."""
     if me.idp_account != "organization" or not me.idp_provider or not me.idp_org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No organization on this sign-in")
     key = normalize_external_key(me.idp_provider, me.idp_org)
-    link = await SqlOrganizationIdpLinkRepository(session).find(tenant_id, me.idp_provider, key)
-    if link is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No enterprise link for this sign-in")
-    return _link_response(link)
+    if me.idp_provider not in PROVIDERS or not key or len(key) > 256:
+        raise HTTPException(404, "No enterprise link for this sign-in")
+    return await organization_links.match(tenant_id, me.idp_provider, key)
 
 
 @router.get(
@@ -406,11 +391,7 @@ async def list_organization_idp_links(
         from user_service.scoped_authority import require
         await require(session,subject=me.sub,action='organization.admin',tenant=tenant_id,organization=organization_id)
     else:_require_org_admin(me)
-    org = await SqlOrganizationRepository(session).get(tenant_id, organization_id)
-    if org is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
-    rows = await SqlOrganizationIdpLinkRepository(session).list_for_org(tenant_id, organization_id)
-    return OrganizationIdpLinkList(items=[_link_response(row) for row in rows])
+    return await organization_links.list_links(tenant_id, organization_id)
 
 
 @router.post(
@@ -449,30 +430,7 @@ async def link_organization_idp(
     )
     if reason:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=reason)
-    org = await SqlOrganizationRepository(session).get(tenant_id, organization_id)
-    if org is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
-    repo = SqlOrganizationIdpLinkRepository(session)
-    existing = await repo.find(tenant_id, provider, key)
-    if existing is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="That identity-provider organization is already linked",
-        )
-    try:
-        link = await repo.create(
-            tenant_id=tenant_id,
-            organization_id=organization_id,
-            provider=provider,
-            external_key=key,
-            linked_by_sub=me.sub,
-        )
-    except IntegrityError:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="That identity-provider organization is already linked",
-        ) from None
-    return _link_response(link)
+    return await organization_links.link(tenant_id, organization_id, provider, key, me.sub)
 
 
 @router.delete(
@@ -492,11 +450,7 @@ async def unlink_organization_idp(
         from user_service.scoped_authority import require
         await require(session,subject=me.sub,action='organization.admin',tenant=tenant_id,organization=organization_id)
     else:_require_org_admin(me)
-    deleted = await SqlOrganizationIdpLinkRepository(session).delete(
-        tenant_id, organization_id, link_id
-    )
-    if not deleted:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Link not found")
+    await organization_links.unlink(tenant_id, organization_id, link_id)
 
 
 @router.post(
@@ -516,9 +470,7 @@ async def create_organization(
         import os
         if os.environ.get('USER_TEST_FIXTURE_GENERATION'):raise HTTPException(403,'TEST org provisioning is configuration owned')
         await require_live_role_admin(session,tenant_id,me)
-    repo = SqlOrganizationRepository(session)
-    o = await repo.create(tenant_id, body.legal_name)
-    return OrganizationResponse.model_validate(o)
+    return await organization_links.create(tenant_id, body.legal_name)
 
 
 @router.get(

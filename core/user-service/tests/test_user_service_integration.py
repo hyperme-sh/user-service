@@ -816,7 +816,7 @@ async def test_invite_and_assign_forbidden_without_org_admin(
 
 @pytest.mark.asyncio
 async def test_org_admin_links_only_the_idp_org_they_administer(
-    app, http_client, tenant_headers, seed
+    app, http_client, tenant_headers, seed, organization_plane, monkeypatch
 ):
     from auth_service.claims import ENTRA_GLOBAL_ADMIN_WID
 
@@ -828,6 +828,40 @@ async def test_org_admin_links_only_the_idp_org_they_administer(
     assert created.status_code == 201, created.text
     org_id = created.json()["id"]
     tenant = "11111111-2222-4333-8444-555555555555"
+
+    from fastapi import HTTPException
+    from user_service import organization_links
+
+    linked_rows = []
+
+    async def provider_request(query, caller, **kwargs):
+        op = kwargs["operation"]
+        assert query["tenant_id"] == str(seed.ta)
+        if op in ("organization-idp/link", "organization-idp/unlink"):
+            assert kwargs["token_env_var"] == "PLANE_USER_IDP_WRITE_TOKEN"
+        else:
+            assert kwargs["token_env_var"] == "PLANE_USER_IDP_READ_TOKEN"
+        if op != "organization-idp/match":
+            assert query["organization_id"] == org_id
+        if op == "organization-idp/link":
+            assert query["external_key"] == tenant
+            assert query["linked_by_sub"] == "11111111-1111-1111-1111-111111111111"
+            if linked_rows:
+                raise HTTPException(409, kwargs["errors"][409])
+            linked_rows.append(dict(id=str(uuid.uuid4()), tenant_id=str(seed.ta), organization_id=org_id,
+                                    external_key=tenant, provider="microsoft"))
+            return linked_rows[0]
+        if op == "organization-idp/list":
+            return dict(query, items=linked_rows)
+        if op == "organization-idp/match":
+            if not linked_rows:
+                raise HTTPException(404, kwargs["errors"][404])
+            return linked_rows[0]
+        assert op == "organization-idp/unlink"
+        assert linked_rows.pop()["id"] == query["link_id"]
+        return query
+
+    monkeypatch.setattr(organization_links, "plane_post", provider_request)
 
     async def _admin() -> AuthMeResponse:
         return AuthMeResponse(
@@ -877,6 +911,7 @@ async def test_org_admin_links_only_the_idp_org_they_administer(
         headers=tenant_headers,
     )
     assert removed.status_code == 204
+    assert (await http_client.get("/api/v1/organizations/idp-match", headers=tenant_headers)).status_code == 404
 
 
 @pytest.mark.asyncio
