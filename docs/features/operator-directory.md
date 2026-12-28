@@ -20,6 +20,12 @@ With scoped authority enabled, User verifies the signed session and tenant.
 [Plane edits](https://github.com/hyperme-sh/plane/pull/137) and
 [Plane audit reads](https://github.com/hyperme-sh/plane/pull/139) each
 check active identities, the current network grant and tenant bans in the
-transaction. These three routes no longer query User Postgres for authority.
+transaction. These routes no longer query User Postgres for authority.
 Legacy mode additionally requires console and support permissions in User.
 Other operator routes retain their existing authorization path.
+
+GET `/api/v1/operator/bans` reads [Plane history](https://github.com/hyperme-sh/plane/pull/148)
+with the signed session and `PLANE_USER_BAN_HISTORY_TOKEN`. User combines
+ordered pages and verifies tenant, subject filters and progress before
+returning active and lifted records. A failed page stops the request
+without returning partial history. This applies to the full service only.

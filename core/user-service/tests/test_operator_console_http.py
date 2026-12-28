@@ -219,3 +219,50 @@ async def test_scoped_audit_rejects_session_mismatch_before_plane(monkeypatch):
     headers["X-Tenant-ID"] = str(uuid.uuid4())
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app()), base_url="http://test") as client:
         assert (await client.get("/api/v1/operator/audit", headers=headers)).status_code == 403
+
+
+@pytest.mark.parametrize("case", ["ok", "tenant", "kind", "subject", "repeat", "earlier", "revoked"])
+async def test_ban_history_pages(monkeypatch, case):
+    from fastapi import HTTPException
+    from user_service import plane_operator_bans
+
+    headers = _headers(["operator:console", "operator:support"])
+    tenant = headers["X-Tenant-ID"]
+    subject = str(uuid.uuid4())
+    fields = dict(subject_kind="device", subject_id=subject)
+    row = dict(fields, tenant_id=tenant, subject_label=None, reason="fixture", created_by="admin",
+               created_at="2026-01-01T00:00:00Z", lifted_at=None, lifted_by=None, lift_reason=None)
+    calls = []
+
+    async def fetch(query, caller, **kwargs):
+        assert kwargs["operator_session"] == headers["Authorization"].split()[1]
+        assert kwargs["token_env_var"] == "PLANE_USER_BAN_HISTORY_TOKEN"
+        assert kwargs["operation"] == "bans/history"
+        calls.append(query)
+        if len(calls) == 1:
+            assert query == dict(fields, tenant_id=tenant)
+            rows = [dict(row, id=str(uuid.UUID(int=i)), lifted_at="2026-01-02T00:00:00Z",
+                         lifted_by="admin", lift_reason="review") for i in range(1, 101)]
+            return dict(tenant_id=tenant, items=rows, more=True)
+        assert query == dict(calls[0], after=dict(id=str(uuid.UUID(int=100)), created_at=row["created_at"]))
+        if case == "revoked":
+            raise HTTPException(403, kwargs["errors"][403])
+        final = dict(row, id=str(uuid.UUID(int=101)))
+        final.update({"tenant": dict(tenant_id=str(uuid.uuid4())), "kind": dict(subject_kind="group"),
+                      "subject": dict(subject_id=str(uuid.uuid4())),
+                      "earlier": dict(created_at="2025-12-31T00:00:00Z"),
+                      "repeat": dict(id=str(uuid.UUID(int=1)))}.get(case, {}))
+        return dict(tenant_id=tenant, items=[final], more=False)
+
+    monkeypatch.setattr(plane_operator_bans, "plane_post", fetch)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app()), base_url="http://test") as client:
+        response = await client.get("/api/v1/operator/bans", params=fields, headers=headers)
+    assert len(calls) == 2
+    assert response.status_code == {"ok": 200, "revoked": 403}.get(case, 503)
+    if case == "ok":
+        assert response.headers["cache-control"] == "no-store"
+        items = response.json()["items"]
+        assert [item["active"] for item in items] == [False] * 100 + [True]
+        assert items[0]["lifted_at"] == "2026-01-02T00:00:00+00:00"
+        assert items[-1] == dict(row, id=str(uuid.UUID(int=101)), active=True,
+                                 created_at="2026-01-01T00:00:00+00:00")

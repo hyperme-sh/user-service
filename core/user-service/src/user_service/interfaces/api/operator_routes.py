@@ -39,7 +39,7 @@ from controlplane_api.operator.plugins import plugin_by_id, plugin_registry
 from api.infrastructure.persistence.db_session import get_db_session
 from api.infrastructure.security.tenant_session_jwt import try_decode_tenant_session_jwt
 
-from user_service import operator_directory, operator_history
+from user_service import operator_directory, operator_history, plane_operator_bans
 from user_service.scope_api import legacy_scope_guard
 
 router = APIRouter(prefix="/operator", tags=["operator"], dependencies=[Depends(legacy_scope_guard)])
@@ -223,26 +223,13 @@ async def operator_plugin(request: Request, plugin_id: str) -> dict:
 @router.get("/bans")
 async def list_bans(
     request: Request,
-    subject_kind: str | None = None,
+    response: Response,
+    subject_kind: Annotated[str | None, Query(max_length=16)] = None,
     subject_id: uuid.UUID | None = None,
 ) -> dict:
-    claims = await current_operator(request,require_support)
-    tenant_id = _tenant(claims)
-    session = _db()
-    if session is not None:
-        from user_service.infrastructure.operator_store import list_bans as stored_bans
-
-        rows = await stored_bans(session, tenant_id, subject_kind=subject_kind,
-                                 subject_id=subject_id)
-    else:
-        rows = [
-            row
-            for row in ban_book().rows
-            if row.tenant_id == tenant_id
-            and (subject_kind is None or row.subject_kind == subject_kind)
-            and (subject_id is None or row.subject_id == subject_id)
-        ]
-    return {"items": [row.public() for row in rows]}
+    tenant = await _plane_operator_tenant(request)
+    response.headers["Cache-Control"] = "no-store"
+    return await plane_operator_bans.history(tenant, _bearer(request), subject_kind, subject_id)
 
 
 @router.post("/bans", status_code=status.HTTP_201_CREATED)

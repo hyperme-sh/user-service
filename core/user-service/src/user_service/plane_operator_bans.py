@@ -9,9 +9,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 import httpx
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, field_validator
 
-from user_service.plane_read import NO_STORE, unique_fields
+from api.domain.operator.bans import BanRecord
+from user_service.plane_read import NO_STORE, plane_post, unique_fields
 from user_service.scope_api import legacy_scope_guard
 
 router = APIRouter(prefix="/operator/bans", dependencies=[Depends(legacy_scope_guard)])
@@ -125,3 +126,54 @@ async def create(body: Create, request: Request):
 @router.post("/{ban_id}/lift")
 async def lift(ban_id: UUID, body: Change, request: Request):
     return await change(body, request, ban_id)
+
+
+class HistoryPage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: UUID
+    items: list[Record] = Field(max_length=100)
+    more: StrictBool
+
+
+def _append_page(page, query, items, seen, previous):
+    if str(page.tenant_id) != query["tenant_id"] or (page.more and len(page.items) != 100):
+        raise ValueError()
+    if previous and not page.items:
+        raise ValueError()
+    for row in page.items:
+        position = (row.created_at, row.id)
+        if (row.tenant_id != page.tenant_id or row.id in seen
+                or query["subject_kind"] not in (None, row.subject_kind)
+                or query["subject_id"] not in (None, str(row.subject_id))
+                or (previous is not None and position <= previous)):
+            raise ValueError()
+        previous = position
+        seen.add(row.id)
+        items.append(BanRecord(**row.model_dump()).public())
+    return previous
+
+
+async def history(tenant, session, kind, subject):
+    if not session:
+        raise HTTPException(403, "Operator session required", headers=NO_STORE)
+    query = dict(tenant_id=str(tenant), subject_kind=kind, subject_id=str(subject) if subject else None)
+    unavailable = "Ban history unavailable"
+    items = []
+    seen = set()
+    previous = None
+    try:
+        async with asyncio.timeout(15):
+            while True:
+                data = await plane_post(
+                    query, None, operation="bans/history", token_env_var="PLANE_USER_BAN_HISTORY_TOKEN",
+                    operator_session=session, unavailable=unavailable, max_bytes=4 * 1024 * 1024,
+                    errors={403: "Current network administrator required"},
+                )
+                page = HistoryPage.model_validate(data)
+                previous = _append_page(page, query, items, seen, previous)
+                if not page.more:
+                    return {"items": items}
+                cursor = page.items[-1].model_dump(mode="json", include={"id", "created_at"})
+                query = dict(query, after=cursor)
+    except (ValueError, TimeoutError):
+        raise HTTPException(503, unavailable, headers=NO_STORE) from None
