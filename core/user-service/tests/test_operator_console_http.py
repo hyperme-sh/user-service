@@ -137,7 +137,6 @@ async def test_authorized_audit_reads_preserve_public_fields_and_page_metadata(m
     from api.domain.operator.audit import operator_audit
     from user_service.interfaces.api import operator_routes
 
-    monkeypatch.setattr(operator_routes, "_db", lambda: None)
     headers = _headers(["operator:console", "operator:support"])
     operator_audit().clear()
     try:
@@ -145,6 +144,15 @@ async def test_authorized_audit_reads_preserve_public_fields_and_page_metadata(m
             tenant_id=uuid.UUID(headers["X-Tenant-ID"]), actor="operator-1", action="role",
             target_kind="user", target_id=str(uuid.uuid4()), reason="reviewed",
         )
+
+        async def fetch(query, caller, **kwargs):
+            assert kwargs["operator_session"] == headers["Authorization"].split()[1]
+            assert kwargs["operation"] == "operator/audit"
+            assert query == dict(tenant_id=headers["X-Tenant-ID"], limit=1, offset=0)
+            return dict(query, items=[row.public()])
+
+        monkeypatch.setattr(operator_routes.operator_history, "plane_post", fetch)
+        operator_audit().clear()
         transport = httpx.ASGITransport(app=_app())
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             response = await client.get("/api/v1/operator/audit?limit=1&offset=0", headers=headers)
