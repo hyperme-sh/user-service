@@ -42,3 +42,10 @@ session to [Plane](https://github.com/hyperme-sh/plane/pull/164) with
 `PLANE_USER_OPERATOR_DIRECTORY_TOKEN`. User retains legacy support checks,
 validates the returned tenant and query, and returns up to 100 organizations.
 Ordinary organization search keeps its own credential and authorization.
+
+In scoped mode, the operator session, plugin list and plugin detail routes
+ask [Plane](https://github.com/hyperme-sh/plane/pull/174) to verify the
+current network grant on each request. User checks the returned tenant and
+subject against the signed session before exposing console capabilities.
+Legacy mode keeps its console check. Metadata responses cannot be cached.
+No write accepts this read result as authorization.

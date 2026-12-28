@@ -36,3 +36,17 @@ async def edit(tenant_id, session, user_id, body, *, operation):
     if data != dict(expected, tenant_id=tenant):
         raise HTTPException(503, unavailable, headers=NO_STORE)
     return expected
+
+
+async def require_console_authority(tenant, session, subject):
+    if not session or not subject.strip():
+        raise HTTPException(403, "Operator session required", headers=NO_STORE)
+    unavailable = "Current operator directory unavailable"
+    data = await plane_post(
+        dict(tenant_id=str(tenant)), None, operation="operator/authority",
+        token_env_var="PLANE_USER_OPERATOR_DIRECTORY_TOKEN", operator_session=session,
+        unavailable=unavailable, max_bytes=8192,
+        errors={403: "Current network administrator required"},
+    )
+    if data != dict(tenant_id=str(tenant), subject=subject):
+        raise HTTPException(503, unavailable, headers=NO_STORE)

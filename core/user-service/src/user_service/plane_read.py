@@ -36,6 +36,7 @@ async def plane_post(query, caller, *, operation, token_env_var, unavailable, er
                 "operator/audit": "PLANE_USER_OPERATOR_AUDIT_TOKEN",
                 "operator/users": "PLANE_USER_OPERATOR_DIRECTORY_TOKEN",
                 "operator/organizations": "PLANE_USER_OPERATOR_DIRECTORY_TOKEN",
+                "operator/authority": "PLANE_USER_OPERATOR_DIRECTORY_TOKEN",
                 "bans/history": "PLANE_USER_BAN_HISTORY_TOKEN",
             }
             if (operation not in allowed or allowed[operation] != token_env_var
