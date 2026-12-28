@@ -5,7 +5,6 @@ from pydantic import BaseModel, ConfigDict, StrictInt
 from user_service.domain.dtos import OrganizationListPage, OrganizationResponse
 from user_service.plane_read import NO_STORE, plane_post
 
-CREDENTIAL_ENV = "PLANE_USER_ORG_DIRECTORY_TOKEN"
 UNAVAILABLE = "Organization directory unavailable"
 
 
@@ -26,7 +25,7 @@ class SearchPage(BaseModel):
 async def detail(tenant_id, organization_id):
     raw = await plane_post(
         dict(tenant_id=str(tenant_id), organization_id=str(organization_id)), None,
-        operation="organization-detail", token_env_var=CREDENTIAL_ENV, unavailable=UNAVAILABLE,
+        operation="organization-detail", token_env_var="PLANE_USER_ORG_DIRECTORY_TOKEN", unavailable=UNAVAILABLE,
         errors={404: "Organization not found"}, max_bytes=8192,
     )
     try:
@@ -41,7 +40,7 @@ async def detail(tenant_id, organization_id):
 async def search(tenant_id, limit, offset, q):
     raw = await plane_post(
         dict(tenant_id=str(tenant_id), limit=limit, offset=offset, q=q), None,
-        operation="organization-search", token_env_var=CREDENTIAL_ENV, unavailable=UNAVAILABLE,
+        operation="organization-search", token_env_var="PLANE_USER_ORG_DIRECTORY_TOKEN", unavailable=UNAVAILABLE,
         max_bytes=4 * 1024 * 1024,
     )
     try:
