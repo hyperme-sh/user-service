@@ -104,25 +104,57 @@ async def test_directory_reads_committed_bans_after_restart_and_lift(console_sto
         assert foreign["items"][0]["active_ban"] is None
 
 
-async def test_audit_reads_committed_ban_lift_and_role_after_restart(console_store):
+async def test_audit_reads_committed_ban_and_lift_after_restart(console_store):
     s = console_store
     async with s.maker() as session:
         s.bind(session)
         ban = await routes.create_ban(None, routes.BanBody(subject_kind="user", subject_id=s.user, reason="abuse"))
         await routes.lift_ban(None, uuid.UUID(ban["id"]), routes.LiftBody(reason="reviewed"))
-        await routes.edit_role(None, s.user, routes.RoleBody(role_id=s.role, reason="membership"))
         await session.commit()
     operator_audit().clear()
     async with s.maker() as session:
         s.bind(session)
         rows = (await routes.list_audit(None))["items"]
-        assert [row["action"] for row in rows] == ["role", "lift_ban", "ban"]
-        assert [row["reason"] for row in rows] == ["membership", "reviewed", "abuse"]
-        assert rows[0]["detail"] == {"role_id": str(s.role)}
+        assert [row["action"] for row in rows] == ["lift_ban", "ban"]
+        assert [row["reason"] for row in rows] == ["reviewed", "abuse"]
         assert all(row["actor"] == "console-operator" and row["target_id"] == str(s.user) for row in rows)
         assert set(rows[0]) == {"id", "tenant_id", "actor", "action", "target_kind", "target_id", "reason", "created_at", "detail"}
         s.claims["tenant_id"] = str(s.other)
         assert (await routes.list_audit(None))["items"] == []
+
+
+async def test_operator_role_uses_plane_without_local_write(console_store, monkeypatch):
+    s = console_store
+    name = "g" * 255
+    monkeypatch.setattr(routes, "_bearer", lambda request: "tenant-session")
+    calls = []
+
+    async def post(query, caller, **kwargs):
+        assert kwargs["token_env_var"] == "PLANE_USER_OPERATOR_EDIT_TOKEN"
+        assert "actor" not in query
+        assert kwargs["operator_session"] == "tenant-session"
+        assert query["reason"] == "support"
+        assert query["tenant_id"] == str(s.tenant)
+        assert query["user_id"] == str(s.user)
+        calls.append(kwargs["operation"])
+        if kwargs["operation"] == "operator/role":
+            return dict(tenant_id=query["tenant_id"], user_id=query["user_id"], role_id=query["role_id"])
+        return dict(tenant_id=query["tenant_id"], user_id=query["user_id"], group=query["group_name"], op=query["op"])
+
+    monkeypatch.setattr(routes.operator_directory, "plane_post", post)
+    async with s.maker() as session:
+        s.bind(session)
+        role = await routes.edit_role(None, s.user, routes.RoleBody(role_id=s.role, reason="support"))
+        assert role == {"role_id": str(s.role), "user_id": str(s.user)}
+        membership = await routes.edit_membership(
+            None, s.user, routes.MembershipBody(group_name=name, op="add", reason="support"))
+        assert membership == {"user_id": str(s.user), "group": name, "op": "add"}
+        await session.commit()
+    assert calls == ["operator/role", "operator/membership"]
+    async with s.maker() as session:
+        s.bind(session)
+        assert (await routes.list_audit(None))["items"] == []
+        assert await session.scalar(text("SELECT role_id FROM users WHERE id=:id"), {"id": s.user}) is None
 
 
 @pytest.mark.parametrize("commit", [False, True])
@@ -130,9 +162,9 @@ async def test_audit_obeys_caller_transaction_visibility(console_store, commit):
     s = console_store
     async with s.maker() as writer:
         s.bind(writer)
-        await routes.edit_role(None, s.user, routes.RoleBody(role_id=s.role, reason="transaction test"))
+        await routes.create_ban(None, routes.BanBody(subject_kind="user", subject_id=s.user, reason="transaction test"))
         own = (await routes.list_audit(None))["items"]
-        assert [row["action"] for row in own] == ["role"]
+        assert [row["action"] for row in own] == ["ban"]
         async with s.maker() as observer:
             s.bind(observer)
             assert (await routes.list_audit(None))["items"] == []
@@ -141,8 +173,8 @@ async def test_audit_obeys_caller_transaction_visibility(console_store, commit):
     async with s.maker() as observer:
         s.bind(observer)
         assert (await routes.list_audit(None))["items"] == (own if commit else [])
-        role = await observer.scalar(text("SELECT role_id FROM users WHERE id=:id"), {"id": s.user})
-        assert role == (s.role if commit else None)
+        count = await observer.scalar(text("SELECT count(*) FROM operator_bans WHERE tenant_id=:id"), {"id": s.tenant})
+        assert count == int(commit)
 
 
 async def test_audit_pagination_orders_timestamp_ties_by_id(console_store):

@@ -2,7 +2,6 @@
 from controlplane_tenancy.directory import (
     SqlUserRepository as _OwnerUsers,
     SqlRoleRepository,
-    SqlGroupRepository,
     SqlMembershipRepository,
     DirectoryLinkError,
     UserCreateData,

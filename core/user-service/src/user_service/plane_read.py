@@ -16,7 +16,7 @@ def unique_fields(pairs):
     return fields
 
 
-async def plane_post(query, caller, *, operation, token_env_var, unavailable, errors=None, test_registration=False, max_bytes=1024):
+async def plane_post(query, caller, *, operation, token_env_var, unavailable, errors=None, test_registration=False, max_bytes=1024, operator_session=None):
     origin = os.getenv("HYPERMESH_PLANE_URL") or os.getenv("PLANE_SERVICE_URL") or ""
     token = os.getenv(token_env_var, "").strip()
     try:
@@ -29,6 +29,12 @@ async def plane_post(query, caller, *, operation, token_env_var, unavailable, er
             raise ValueError()
         headers = {"Authorization": "Bearer " + token, "X-Tenant-ID": query["tenant_id"],
                    "Accept-Encoding": "identity"}
+        if operator_session is not None:
+            if (operation not in ("operator/role", "operator/membership")
+                    or token_env_var != "PLANE_USER_OPERATOR_EDIT_TOKEN"
+                    or not operator_session or operator_session == token):
+                raise ValueError()
+            headers["X-Operator-Session"] = operator_session
         async with asyncio.timeout(3), httpx.AsyncClient(
             trust_env=False, follow_redirects=False, timeout=3
         ) as client:
