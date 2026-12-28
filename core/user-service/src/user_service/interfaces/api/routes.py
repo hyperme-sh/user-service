@@ -335,17 +335,9 @@ async def list_groups(
     ),
 ):
     from user_service.authority_routes import enabled
-    if enabled():await require_live_role_admin(session,tenant_id,me)
-    repo = SqlGroupRepository(session)
-    groups, total = await repo.list_paged(
-        tenant_id, offset=offset, limit=limit, q=q
-    )
-    return GroupListPage(
-        items=[GroupResponse.model_validate(g) for g in groups],
-        total=total,
-        limit=limit,
-        offset=offset,
-    )
+    if enabled():
+        await require_live_role_admin(session, tenant_id, me)
+    return await group_directory.search_groups(tenant_id, limit, offset, q)
 
 
 @router.get(
@@ -360,12 +352,9 @@ async def get_group(
     session: AsyncSession = Depends(get_db_session),
 ):
     from user_service.authority_routes import enabled
-    if enabled():await require_live_role_admin(session,tenant_id,me)
-    repo = SqlGroupRepository(session)
-    g = await repo.get(tenant_id, group_id)
-    if g is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Group not found")
-    return GroupResponse.model_validate(g)
+    if enabled():
+        await require_live_role_admin(session, tenant_id, me)
+    return await group_directory.group_detail(tenant_id, group_id)
 
 
 def _require_org_admin(me: AuthMeResponse) -> None:

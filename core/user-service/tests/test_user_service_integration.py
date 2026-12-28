@@ -102,6 +102,24 @@ def membership_plane(monkeypatch, migrated_sync_url):
         assert kwargs["token_env_var"] == "PLANE_USER_GROUP_DIRECTORY_TOKEN"
         with engine.begin() as db:
             db.execute(text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"), query)
+            if kwargs["operation"] == "group-detail":
+                from fastapi import HTTPException
+                row = db.execute(text("""
+                    SELECT id, tenant_id, name, description, role_id FROM groups
+                    WHERE tenant_id=:tenant_id AND id=:group_id
+                """), query).mappings().one_or_none()
+                if row is None:
+                    raise HTTPException(404, kwargs["errors"][404])
+                return dict(row)
+            if kwargs["operation"] == "group-search":
+                rows = db.execute(text("""
+                    SELECT id, tenant_id, name, description, role_id FROM groups
+                    WHERE tenant_id=:tenant_id AND (name ILIKE :term OR description ILIKE :term)
+                    ORDER BY name, id
+                """), dict(query, term="%" + (query["q"] or "").strip() + "%")).mappings().all()
+                start = query["offset"]
+                items = [dict(row) for row in rows[start:start + query["limit"]]]
+                return dict(query, items=items, total=len(rows))
             if kwargs["operation"] == "group-members":
                 rows = db.execute(text("""
                     SELECT u.id AS user_id, u.email, u.first_name, u.last_name, u.is_active,
@@ -252,7 +270,7 @@ async def test_tenant_header_mismatch_returns_403(app, seed, event_sink):
 
 @pytest.mark.asyncio
 async def test_list_groups_only_current_tenant(
-    http_client, tenant_headers, seed, migrated_sync_url
+    membership_plane, http_client, tenant_headers, seed, migrated_sync_url
 ):
     gr = await http_client.post(
         "/api/v1/groups",
@@ -293,7 +311,7 @@ async def test_list_groups_only_current_tenant(
 
 
 @pytest.mark.asyncio
-async def test_list_groups_pagination_and_search(http_client, tenant_headers, seed):
+async def test_list_groups_pagination_and_search(membership_plane, http_client, tenant_headers, seed):
     for i in range(3):
         r = await http_client.post(
             "/api/v1/groups",
