@@ -169,3 +169,12 @@ credentials as the registration reader. It queries Plane's active-ban
 operation and returns the bound decision with caching disabled. A missing
 decision fails closed. The registration endpoint retains its original scope.
 This check does not enroll a device or initiate payment.
+
+## TEST Host membership probe
+
+Only an unchanged existing membership returns success. The loopback probe
+exits with 20 for a valid empty lookup, 21 for denied service authorization,
+22 for another HTTP failure, 23 for a nonempty negative control, 24 for
+unexpected confirmation, 25 for changed membership and 26 for transport
+failure. Other failures return 1. No failure prints response data. An empty
+lookup stops before confirmation and never grants membership.
