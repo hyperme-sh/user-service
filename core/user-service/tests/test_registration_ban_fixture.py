@@ -110,7 +110,7 @@ async def test_fixture_member_resolves_to_only_the_permanently_banned_group(inst
         assert options["operation"] == "host-tenant"
         assert caller == "Bearer " + app.purpose_key
         with app.engine.begin() as db:
-            fixture.seed_scope(db, fixture.TENANT)
+            fixture.seed_scope(db, fixture.TENANT, fixture.NETWORK)
             active = db.scalar(text("""
                 SELECT t.is_active AND n.enabled FROM tenants t
                 JOIN authority_tenants a ON a.tenant_id=t.id
