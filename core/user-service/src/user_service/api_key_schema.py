@@ -2,12 +2,10 @@
 
 No application startup migration, fixture creation or runtime-role grants.
 """
-import argparse
 import hashlib
 from importlib.resources import files
-from pathlib import Path
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 BASELINE = '440fb48049959f5b3a8338ec0ba21e32b91e6ec23628e5bcc7191092b12b2e03'
 REVISION = '0001_api_key_authority'
@@ -53,10 +51,5 @@ def install(engine, *, existing_only=False):
         return True
 
 
-if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--database-url-file',type=Path,required=True)
-    args=parser.parse_args()
-    engine=create_engine(args.database_url_file.read_text().strip())
-    try:install(engine)
-    finally:engine.dispose()
+if __name__ == "__main__":
+    raise SystemExit("User schema commands are retired. Plane owns migrations.")

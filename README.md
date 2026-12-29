@@ -225,16 +225,12 @@ Its immutable migration and digest inspector remain only for provenance.
 Startup refuses a competing seeded prototype generation, a missing canonical
 mode, or mismatched Auth/canonical generation configuration.
 
-## API-key owner schema
+## API-key schema
 
-`python -m user_service.api_key_schema --database-url-file FILE` explicitly adds
-key scope bindings, tenant retirement fences and a bounded exact-subject inventory
-function to the existing nonprivileged User owner schema. It verifies the frozen
-baseline and existing authority contract, serializes with other owner migrations,
-and records its own immutable DDL identity. Replay verifies that identity; it does
-not alter the baseline, seed accounts or grant runtime permissions. Application
-startup never runs this migration. Infra owns deployment and permanent service
-role grants after qualification.
+Plane owns migrations. User no longer accepts database URL files to install
+API-key, authority or startup schemas. The legacy installers remain callable
+by existing Infra bootstrap code and schema tests during the transition.
+Application startup does not run these installers.
 
 Key bindings enforce key/tenant and organization/tenant references under forced
 RLS. The private inventory returns only IDs, tenants, purposes and fingerprints;

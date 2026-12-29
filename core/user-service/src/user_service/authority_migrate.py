@@ -1,10 +1,8 @@
 """Add explicit authority scopes without rewriting the owner baseline."""
 
-import argparse
 import hashlib
 from importlib.resources import files
-from pathlib import Path
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from user_service.api_key_schema import install as migrate_key_bindings
 
@@ -75,11 +73,4 @@ def install(engine):
 
 
 if __name__ == "__main__":
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--database-url-file", type=Path, required=True)
-    args = p.parse_args()
-    engine = create_engine(args.database_url_file.read_text().strip())
-    try:
-        install(engine)
-    finally:
-        engine.dispose()
+    raise SystemExit("User schema commands are retired. Plane owns migrations.")
