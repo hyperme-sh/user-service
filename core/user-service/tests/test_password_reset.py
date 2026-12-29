@@ -5,7 +5,7 @@ import uuid
 
 import httpx
 import pytest
-from sqlalchemy import create_engine, text
+from types import SimpleNamespace
 from asgi_lifespan import LifespanManager
 
 from user_service import password_reset as reset
@@ -191,29 +191,27 @@ async def test_public_capability_requires_exact_acknowledgment(public_config, re
 
 
 @pytest.fixture
-def reset_user(app, http_client, migrated_sync_url, seed, monkeypatch):
+def reset_user(seed, monkeypatch, respx_mock):
+    from api.domain.operator.mail import MailQuota
+
     uid = uuid.uuid4()
     email = f"{uid}@example.com"
-    engine = create_engine(migrated_sync_url)
-    with engine.begin() as connection:
-        connection.execute(text("INSERT INTO users (id,tenant_id,keycloak_sub,email,first_name,last_name,gender,is_active) "
-                                "VALUES (:id,:tenant,:sub,:email,'Reset','Person','unspecified',true)"),
-                           {"id": uid, "tenant": seed.ta, "sub": "bound-" + str(uid), "email": email})
+    target = dict(tenant_id=str(seed.ta), user_id=str(uid))
     monkeypatch.setattr(routes, "require_support", lambda request: {"tenant_id": str(seed.ta), "sub": "operator"})
-    from api.domain.operator.mail import MailQuota
+    monkeypatch.setattr(routes, "_db", lambda: pytest.fail("Unexpected local directory lookup"))
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.invalid")
+    monkeypatch.setenv("PLANE_USER_OPERATOR_DIRECTORY_TOKEN", "directory-token")
+    monkeypatch.setenv("PLANE_USER_OPERATOR_EDIT_TOKEN", "edit-token")
     quota = MailQuota()
     monkeypatch.setattr(routes, "mail_quota", lambda: quota)
-    try:
-        yield uid, email, seed.ta, engine, quota
-    finally:
-        with engine.begin() as connection:
-            connection.execute(text("DELETE FROM operator_audit WHERE target_id=:id"), {"id": str(uid)})
-            connection.execute(text("DELETE FROM users WHERE id=:id"), {"id": uid})
-        engine.dispose()
+    base = "https://plane.invalid/api/v1/hypermesh/internal/user/operator/"
+    read = respx_mock.post(base + "reset-recipient").respond(200, json=dict(target, email=email))
+    audit = respx_mock.post(base + "reset-mail-audit").respond(200, json=dict(target, recorded=True))
+    return uid, email, seed.ta, SimpleNamespace(read=read, audit=audit, target=target), quota
 
 
 async def test_public_reset_binds_user_and_returns_no_link(http_client, tenant_headers, reset_user, public_config, respx_mock):
-    uid, email, tenant, engine, quota = reset_user
+    uid, email, tenant, plane, quota = reset_user
     call = respx_mock.post("https://reset-authority.example/internal/password-reset").mock(return_value=httpx.Response(200, json={"sent": True}))
     response = await http_client.post("/api/v1/operator/mail/password-reset", headers=tenant_headers,
                                       json={"user_id": str(uid), "email": email, "reason": "requested by person"})
@@ -224,29 +222,56 @@ async def test_public_reset_binds_user_and_returns_no_link(http_client, tenant_h
     assert call.calls.last.request.headers["Authorization"] == tenant_headers["Authorization"]
     assert call.calls.last.request.headers["X-Tenant-ID"] == str(tenant)
     assert quota.used() == 1
-    with engine.connect() as connection:
-        row = connection.execute(text("SELECT actor,detail FROM operator_audit WHERE target_id=:id"), {"id": str(uid)}).one()
-        assert row.actor == "operator"
-        assert row.detail == {"kind": "password_reset", "provider": "keycloak"}
+    for route, token, fields in ((plane.read, "directory-token", dict(email=email)),
+                                 (plane.audit, "edit-token", dict(reason="requested by person"))):
+        assert route.call_count == 1
+        request = route.calls.last.request
+        assert request.headers["Authorization"] == "Bearer " + token
+        assert request.headers["X-Operator-Session"] == "test-token"
+        assert json.loads(request.content) == dict(plane.target, **fields)
 
 
-@pytest.mark.parametrize("reason", ["recipient", "inactive", "unbound", "deleted", "foreign"])
-async def test_public_reset_refuses_wrong_local_binding(http_client, tenant_headers, reset_user, public_config, respx_mock, reason):
-    uid, email, tenant, engine, quota = reset_user
-    if reason == "recipient":
-        email = "other@example.com"
+@pytest.mark.parametrize("case", ["recipient", "foreign", "user", "denied", "missing", "inactive"])
+async def test_public_reset_requires_matched_recipient(http_client, tenant_headers, reset_user, public_config, case, respx_mock):
+    uid, email, _, plane, quota = reset_user
+    response = dict(plane.target, email=email)
+    if case in ("recipient", "foreign", "user"):
+        response[{"recipient": "email", "foreign": "tenant_id", "user": "user_id"}[case]] = "other"
+    code = {"denied": 403, "missing": 404, "inactive": 409}.get(case, 200)
+    plane.read.respond(code, json=response)
+    reply = await http_client.post("/api/v1/operator/mail/password-reset", headers=tenant_headers,
+                                   json={"user_id": str(uid), "email": email, "reason": "refused"})
+    assert reply.status_code == (503 if code == 200 else code)
+    assert plane.read.called and len(respx_mock.calls) == 1 and quota.used() == 0
+
+
+@pytest.mark.parametrize("value", [" ", "directory-token", "test-token"])
+async def test_reset_requires_audit_credential_before_sending(http_client, tenant_headers, reset_user,
+                                                          public_config, monkeypatch, respx_mock, value):
+    uid, email, _, _, quota = reset_user
+    monkeypatch.setenv("PLANE_USER_OPERATOR_EDIT_TOKEN", value)
+    reply = await http_client.post("/api/v1/operator/mail/password-reset", headers=tenant_headers,
+                                   json={"user_id": str(uid), "email": email, "reason": "requested"})
+    assert reply.status_code == 503
+    assert not respx_mock.calls and quota.used() == 0
+
+
+@pytest.mark.parametrize("result", [None, {"recorded": 1}])
+async def test_unconfirmed_audit_does_not_resend(http_client, tenant_headers, reset_user, public_config, respx_mock, result):
+    uid, email, _, plane, quota = reset_user
+    if result is None:
+        plane.audit.respond(503)
     else:
-        change = {"inactive": "is_active=false", "unbound": "keycloak_sub=NULL", "deleted": "deleted_at=now()", "foreign": "tenant_id=NULL"}[reason]
-        with engine.begin() as connection:
-            connection.execute(text(f"UPDATE users SET {change} WHERE id=:id"), {"id": uid})
-    response = await http_client.post("/api/v1/operator/mail/password-reset", headers=tenant_headers,
-                                      json={"user_id": str(uid), "email": email, "reason": "refused"})
-    assert response.status_code in {404, 409}
-    assert len(respx_mock.calls) == 0 and quota.used() == 0
+        plane.audit.respond(200, json=dict(plane.target, **result))
+    provider = respx_mock.post("https://reset-authority.example/internal/password-reset").respond(200, json={"sent": True})
+    reply = await http_client.post("/api/v1/operator/mail/password-reset", headers=tenant_headers,
+                                   json={"user_id": str(uid), "email": email, "reason": "requested"})
+    assert reply.status_code == 503 and "audit unconfirmed" in reply.text
+    assert provider.call_count == plane.audit.call_count == quota.used() == 1
 
 
 async def test_public_reset_failure_is_opaque_and_not_success_audited(http_client, tenant_headers, reset_user, public_config, respx_mock):
-    uid, email, tenant, engine, quota = reset_user
+    uid, email, _, plane, quota = reset_user
     respx_mock.post("https://reset-authority.example/internal/password-reset").mock(
         side_effect=httpx.ReadTimeout("provider-private-token-and-reset-link"))
     response = await http_client.post("/api/v1/operator/mail/password-reset", headers=tenant_headers,
@@ -254,8 +279,7 @@ async def test_public_reset_failure_is_opaque_and_not_success_audited(http_clien
     assert response.status_code == 503
     assert "provider-private" not in response.text
     assert quota.used() == 0
-    with engine.connect() as connection:
-        assert connection.scalar(text("SELECT count(*) FROM operator_audit WHERE target_id=:id"), {"id": str(uid)}) == 0
+    assert not plane.audit.called
 
 
 async def test_configured_mailgun_cannot_fake_a_reset_success(http_client, tenant_headers, reset_user, monkeypatch, respx_mock):
@@ -267,7 +291,7 @@ async def test_configured_mailgun_cannot_fake_a_reset_success(http_client, tenan
     response = await http_client.post("/api/v1/operator/mail/password-reset", headers=tenant_headers,
                                       json={"user_id": str(uid), "email": email, "reason": "not configured"})
     assert response.status_code == 503
-    assert not respx_mock.calls and quota.used() == 0
+    assert reset_user[3].read.called and len(respx_mock.calls) == 1 and quota.used() == 0
 
 
 async def test_reset_reserves_quota_before_awaiting_provider(http_client, tenant_headers, reset_user, public_config, respx_mock):

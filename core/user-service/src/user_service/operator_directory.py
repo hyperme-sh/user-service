@@ -3,7 +3,7 @@ from datetime import datetime
 
 from fastapi import HTTPException
 
-from user_service.plane_read import NO_STORE, plane_post
+from user_service.plane_read import NO_STORE, plane_credential, plane_post
 
 
 async def edit(tenant_id, session, user_id, body, *, operation):
@@ -57,6 +57,43 @@ async def require_console_authority(tenant, session, subject):
         errors={403: "Current network administrator required"},
     )
     if data != dict(tenant_id=str(tenant), subject=subject):
+        raise HTTPException(503, unavailable, headers=NO_STORE)
+
+
+async def reset_recipient(tenant, session, body):
+    if not session or not session.strip():
+        raise HTTPException(403, "Operator session required", headers=NO_STORE)
+    if not body.reason.strip():
+        raise HTTPException(422, "Reason required", headers=NO_STORE)
+    target = dict(tenant_id=str(tenant), user_id=str(body.user_id))
+    unavailable = "Password reset directory unavailable"
+    # Fail before contacting the provider if the audit credential cannot be used.
+    audit_token = plane_credential("PLANE_USER_OPERATOR_EDIT_TOKEN", unavailable)
+    if audit_token in (session, plane_credential("PLANE_USER_OPERATOR_DIRECTORY_TOKEN", unavailable)):
+        raise HTTPException(503, unavailable, headers=NO_STORE)
+    data = await plane_post(
+        dict(target, email=body.email), None, operation="operator/reset-recipient",
+        token_env_var="PLANE_USER_OPERATOR_DIRECTORY_TOKEN", operator_session=session,
+        unavailable=unavailable, max_bytes=4096,
+        errors={403: "Current network administrator required", 404: "User not found",
+                409: "Password reset identity mismatch"},
+    )
+    email = data.get("email") if isinstance(data, dict) else None
+    if (not isinstance(email, str) or not email.strip() or data != dict(target, email=email)
+            or email.strip().casefold() != body.email.strip().casefold()):
+        raise HTTPException(503, unavailable, headers=NO_STORE)
+    return email
+
+
+async def record_reset_mail(tenant, session, body):
+    target = dict(tenant_id=str(tenant), user_id=str(body.user_id))
+    unavailable = "Password reset already requested, audit unconfirmed"
+    data = await plane_post(
+        dict(target, reason=body.reason), None, operation="operator/reset-mail-audit",
+        token_env_var="PLANE_USER_OPERATOR_EDIT_TOKEN", operator_session=session,
+        unavailable=unavailable,
+    )
+    if data != dict(target, recorded=True) or data["recorded"] is not True:
         raise HTTPException(503, unavailable, headers=NO_STORE)
 
 

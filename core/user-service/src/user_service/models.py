@@ -15,7 +15,6 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
-    Integer,
     Numeric,
     String,
     Text,
@@ -82,15 +81,6 @@ class OperatorAudit(Base):
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-
-
-class OperatorMailQuota(Base):
-    """Account-wide Mailgun month counter. Not tenant scoped. Limit is 10000."""
-
-    __tablename__ = "operator_mail_quota"
-
-    year_month: Mapped[str] = mapped_column(String(7), primary_key=True)
-    sent_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
 class AccountClosureRequest(Base):

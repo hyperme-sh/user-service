@@ -39,11 +39,16 @@ def plane_url(operation, token_env_var, test_registration):
     return url
 
 
-async def plane_post(query, caller, *, operation, token_env_var, unavailable, errors=None, test_registration=False, max_bytes=1024, operator_session=None):
+def plane_credential(token_env_var, unavailable):
     token = os.getenv(token_env_var, "").strip()
     if not token:
         logger.error("Missing Plane credential in %s", token_env_var)
         raise HTTPException(503, unavailable, headers=NO_STORE)
+    return token
+
+
+async def plane_post(query, caller, *, operation, token_env_var, unavailable, errors=None, test_registration=False, max_bytes=1024, operator_session=None):
+    token = plane_credential(token_env_var, unavailable)
     try:
         url = plane_url(operation, token_env_var, test_registration)
         if caller == "Bearer " + token:
@@ -59,6 +64,8 @@ async def plane_post(query, caller, *, operation, token_env_var, unavailable, er
                 "operator/audit": "PLANE_USER_OPERATOR_AUDIT_TOKEN",
                 "operator/users": "PLANE_USER_OPERATOR_DIRECTORY_TOKEN",
                 "operator/organizations": "PLANE_USER_OPERATOR_DIRECTORY_TOKEN",
+                "operator/reset-recipient": "PLANE_USER_OPERATOR_DIRECTORY_TOKEN",
+                "operator/reset-mail-audit": "PLANE_USER_OPERATOR_EDIT_TOKEN",
                 "operator/authority": "PLANE_USER_OPERATOR_DIRECTORY_TOKEN",
                 "operator/peers/list": "PLANE_USER_PEER_READ_TOKEN",
                 "operator/peers/save": "PLANE_USER_PEER_WRITE_TOKEN",
