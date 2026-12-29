@@ -539,3 +539,41 @@ async def test_operator_soft_delete(monkeypatch, case):
     assert response.status_code == {"active": 200, "lifted": 200, "denied": 403, "missing": 404}.get(case, 503)
     if response.status_code == 200:
         assert response.json() == dict(user_id=user, deleted_at=stamp, banned=case == "active")
+
+
+@pytest.mark.parametrize("case", ["device", "contract", "user", "invalid", "denied", "foreign", "wrong", "count"])
+async def test_suspension_audit_uses_plane(monkeypatch, case):
+    from fastapi import HTTPException
+    from user_service.interfaces.api import operator_routes as routes
+
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
+    monkeypatch.setattr(routes, "_db", lambda: pytest.fail("Unexpected local lookup"))
+    monkeypatch.setattr(routes, "ban_book", lambda: pytest.fail("Unexpected local ban log"))
+    headers = _headers([], roles=["member"])
+    tenant = headers["X-Tenant-ID"]
+    kind = case if case in ("contract", "user") else "device"
+    verb = "stop" if case in ("contract", "invalid") else "sell_pause"
+    entry = dict(subject_kind=kind, subject_id="id-1", verb=verb)
+    calls = []
+
+    async def fetch(query, caller, **kwargs):
+        calls.append(kwargs["operation"])
+        assert query == dict(entry, tenant_id=tenant, reason="support")
+        assert kwargs["operator_session"] == headers["Authorization"].split()[1]
+        assert kwargs["token_env_var"] == "PLANE_USER_OPERATOR_EDIT_TOKEN"
+        if case == "denied":
+            raise HTTPException(403, kwargs["errors"][403])
+        return dict(tenant_id=str(uuid.uuid4()) if case == "foreign" else tenant,
+                    suspend=dict(entry, subject_id="other") if case == "wrong" else entry,
+                    ban_rows=True if case == "count" else 7)
+
+    monkeypatch.setattr(routes.operator_directory, "plane_post", fetch)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app()), base_url="http://test") as client:
+        response = await client.post("/api/v1/operator/suspend", headers=headers,
+                                     json=dict(entry, reason=" support "))
+    expected = {"device": 200, "contract": 200, "user": 422, "invalid": 422, "denied": 403}.get(case, 503)
+    assert response.status_code == expected
+    assert calls == ([] if expected == 422 else ["operator/suspend"])
+    if expected == 200:
+        assert response.json() == dict(suspend=entry, ban_rows=7)
+        assert response.headers["cache-control"] == "no-store"

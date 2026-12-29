@@ -65,3 +65,9 @@ POST `/api/v1/operator/users/{user_id}/soft-delete` sends one signed edit
 to [Plane](https://github.com/hyperme-sh/plane/pull/188). User verifies the
 tenant, user, timestamp and ban status before returning the result. Plane
 owns deactivation and audit. A soft delete neither creates nor lifts a ban.
+
+POST `/api/v1/operator/suspend` records temporary device and contract
+actions through [Plane](https://github.com/hyperme-sh/plane/pull/191).
+The route does not execute the action or change bans. The returned
+`ban_rows` counts all ban records for the authenticated tenant, including
+lifted bans. Previously this counted only the worker's local records.

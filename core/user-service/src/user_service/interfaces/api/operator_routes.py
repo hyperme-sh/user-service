@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.domain.operator.audit import operator_audit
-from api.domain.operator.bans import BanBook, BanError, NoUserSuspend, ban_book
+from api.domain.operator.bans import BanBook, BanError, SUSPEND_VERBS, ban_book
 from api.domain.operator.claims import (
     CONSOLE,
     PROGRAM,
@@ -531,34 +531,27 @@ async def edit_role(request: Request, user_id: uuid.UUID, body: RoleBody) -> dic
     return await operator_directory.edit(tenant, _bearer(request), user_id, body, operation="role")
 
 
-@router.post("/suspend")
-async def record_suspend(request: Request) -> dict:
-    """Temporary verbs only. This route never writes operator_bans."""
+class SuspensionBody(BaseModel):
+    subject_kind: str
+    subject_id: str = Field(coerce_numbers_to_str=True)
+    verb: str
+    reason: str
 
-    claims = await current_operator(request,require_support)
-    body = await request.json()
-    kind = str(body.get("subject_kind") or "")
-    verb = str(body.get("verb") or "")
-    subject_id = str(body.get("subject_id") or "")
-    reason = str(body.get("reason") or "").strip()
-    if not reason:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "reason is required")
-    before = len(ban_book().rows)
-    try:
-        entry = ban_book().suspend(subject_kind=kind, verb=verb, subject_id=subject_id)
-    except NoUserSuspend as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
-    except BanError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
-    if len(ban_book().rows) != before:
-        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "suspend wrote a ban")
-    audit = _audit(
-        claims,
-        action="suspend",
-        target_kind=kind,
-        target_id=subject_id,
-        reason=reason,
-        detail={"verb": verb},
-    )
-    await _persist_audit(audit)
-    return {"suspend": entry, "ban_rows": len(ban_book().rows)}
+
+@router.post("/suspend")
+async def record_suspend(request: Request, body: SuspensionBody, response: Response) -> dict:
+    """Record the temporary action without changing bans."""
+    tenant = await _plane_operator_tenant(request)
+    kind = body.subject_kind.strip().lower()
+    if kind == "user":
+        raise HTTPException(422, "v0 has no temporary user suspend")
+    if body.verb not in SUSPEND_VERBS.get(kind, ()):
+        raise HTTPException(422, f"{body.verb} is not a suspend verb for {kind}")
+    if not body.reason.strip():
+        raise HTTPException(422, "reason is required")
+    subject = body.subject_id.strip()
+    if not subject or len(subject) > 64:
+        raise HTTPException(422, "Subject ID must contain 1 to 64 characters")
+    response.headers["Cache-Control"] = "no-store"
+    entry = dict(subject_kind=kind, subject_id=subject, verb=body.verb)
+    return await operator_directory.suspend(tenant, _bearer(request), entry, body.reason.strip())
