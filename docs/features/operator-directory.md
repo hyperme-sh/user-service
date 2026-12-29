@@ -61,6 +61,14 @@ using the directory edit token. User verifies the returned tenant, user and
 null model name. An unknown or deleted user returns 404. User sends one
 request and never clears preferences or writes audit rows locally.
 
+POST `/api/v1/operator/mail/password-reset` checks the recipient through
+[Plane](https://github.com/hyperme-sh/plane/pull/194) using the directory read
+credential. The separate reset authority still verifies the binding and
+requests the provider email. User records confirmed requests through the
+Plane edit credential. If that audit fails, User returns 503 with an
+unconfirmed audit message and keeps the quota reservation. Check the
+provider outcome before retrying. The quota remains process-local.
+
 POST `/api/v1/operator/users/{user_id}/soft-delete` sends one signed edit
 to [Plane](https://github.com/hyperme-sh/plane/pull/188). User verifies the
 tenant, user, timestamp and ban status before returning the result. Plane
