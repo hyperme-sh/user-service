@@ -102,8 +102,23 @@ async def command(app, operation, subject=fixture.SUBJECT, tenant=CONTEXT["tenan
     return response.json()
 
 
-async def test_fixture_member_resolves_to_only_the_permanently_banned_group(installed):
+async def test_fixture_member_resolves_to_only_the_permanently_banned_group(installed, monkeypatch):
     app = installed
+
+    async def tenant_status(query, caller, **options):
+        assert query["tenant_id"] == str(fixture.TENANT) and query["scoped"] is True
+        assert options["operation"] == "host-tenant"
+        assert caller == "Bearer " + app.purpose_key
+        with app.engine.begin() as db:
+            fixture.seed_scope(db, fixture.TENANT, fixture.NETWORK)
+            active = db.scalar(text("""
+                SELECT t.is_active AND n.enabled FROM tenants t
+                JOIN authority_tenants a ON a.tenant_id=t.id
+                JOIN authority_networks n ON n.id=a.network_id WHERE t.id=:tenant
+            """), {"tenant": fixture.TENANT})
+        return dict(query, active=active)
+
+    monkeypatch.setattr("user_service.host_authority.plane_post", tenant_status)
     assert (await fact(app, "tenant-active", {})).json()["active"] is True
     assert await command(app, "host-setup") == {"user_id": str(fixture.MEMBER)}
     assert await command(app, "host-scope") == {

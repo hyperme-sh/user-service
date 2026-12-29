@@ -178,3 +178,15 @@ exits with 20 for a valid empty lookup, 21 for denied service authorization,
 unexpected confirmation, 25 for changed membership and 26 for transport
 failure. Other failures return 1. No failure prints response data. An empty
 lookup stops before confirmation and never grants membership.
+
+## Full User host tenant status
+
+For [HM-041](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md),
+the full User worker resolves `tenant-active` through
+[Plane](https://github.com/hyperme-sh/plane/pull/195) over HTTPS using
+`PLANE_USER_HOST_TENANT_TOKEN`. User supplies the configured scope mode
+and verifies the echoed tenant, request ID and mode. Scoped reads require
+an active tenant on an enabled network. Unscoped reads preserve null for
+an unknown tenant. A failed or mismatched response returns 503 without a
+local database fallback. Staged User still serves only its existing host
+ban operations. See the [integration scenario](https://github.com/hyperme-sh/spanopticon/pull/337).
