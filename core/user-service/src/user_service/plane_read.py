@@ -53,6 +53,7 @@ async def plane_post(query, caller, *, operation, token_env_var, unavailable, er
         if operator_session is not None:
             allowed = {
                 "operator/model-preference/clear": "PLANE_USER_OPERATOR_EDIT_TOKEN",
+                "operator/soft-delete": "PLANE_USER_OPERATOR_EDIT_TOKEN",
                 "operator/role": "PLANE_USER_OPERATOR_EDIT_TOKEN",
                 "operator/membership": "PLANE_USER_OPERATOR_EDIT_TOKEN",
                 "operator/audit": "PLANE_USER_OPERATOR_AUDIT_TOKEN",

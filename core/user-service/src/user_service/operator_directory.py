@@ -1,4 +1,6 @@
 """Send authorized operator changes once. Plane owns the audit transaction."""
+from datetime import datetime
+
 from fastapi import HTTPException
 
 from user_service.plane_read import NO_STORE, plane_post
@@ -56,3 +58,26 @@ async def require_console_authority(tenant, session, subject):
     )
     if data != dict(tenant_id=str(tenant), subject=subject):
         raise HTTPException(503, unavailable, headers=NO_STORE)
+
+
+async def soft_delete(tenant_id, session, user_id, reason):
+    if not session or not session.strip():
+        raise HTTPException(403, "Operator session required", headers=NO_STORE)
+    if not reason.strip():
+        raise HTTPException(422, "Reason required", headers=NO_STORE)
+    target = dict(tenant_id=str(tenant_id), user_id=str(user_id))
+    unavailable = "Operator soft delete unavailable"
+    data = await plane_post(
+        dict(target, reason=reason), None, operation="operator/soft-delete",
+        token_env_var="PLANE_USER_OPERATOR_EDIT_TOKEN", operator_session=session,
+        unavailable=unavailable, errors={403: "Current network administrator required", 404: "User not found"},
+    )
+    try:
+        if (not isinstance(data, dict) or set(data) != {*target, "deleted_at", "banned"}
+                or any(data[key] != value for key, value in target.items())
+                or type(data["banned"]) is not bool or not isinstance(data["deleted_at"], str)
+                or datetime.fromisoformat(data["deleted_at"]).tzinfo is None):
+            raise ValueError()
+    except ValueError:
+        raise HTTPException(503, unavailable, headers=NO_STORE) from None
+    return dict(user_id=str(user_id), deleted_at=data["deleted_at"], banned=data["banned"])

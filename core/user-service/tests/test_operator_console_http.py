@@ -496,3 +496,46 @@ async def test_clear_preference_uses_plane_once(monkeypatch, case):
     assert response.status_code == {"ok": 200, "denied": 403, "missing": 404}.get(case, 503)
     if case == "ok":
         assert response.json() == dict(user_id=user, model_name=None)
+
+
+@pytest.mark.parametrize("case", ["active", "lifted", "denied", "missing", "foreign", "wrong-user",
+                                  "naive", "invalid", "wrong-type", "unavailable"])
+async def test_operator_soft_delete(monkeypatch, case):
+    from user_service.interfaces.api import operator_routes as routes
+
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.invalid")
+    monkeypatch.setenv("PLANE_USER_OPERATOR_EDIT_TOKEN", "edit-token")
+    monkeypatch.setattr(routes, "_db", lambda: pytest.fail("Unexpected local lookup"))
+    headers = _headers([], roles=["member"])
+    tenant, user = headers["X-Tenant-ID"], str(uuid.uuid4())
+    stamp = "2026-01-01T12:00:00+00:00"
+    calls = []
+
+    def respond(request):
+        import json
+
+        calls.append(request)
+        assert request.method == "POST"
+        assert request.url == "https://plane.invalid/api/v1/hypermesh/internal/user/operator/soft-delete"
+        assert request.headers["authorization"] == "Bearer edit-token"
+        assert request.headers["x-operator-session"] == headers["Authorization"].split()[1]
+        assert request.headers["x-tenant-id"] == tenant
+        assert json.loads(request.content) == dict(tenant_id=tenant, user_id=user, reason="remove profile")
+        status = {"denied": 403, "missing": 404, "unavailable": 503}.get(case, 200)
+        return httpx.Response(status, json=dict(
+            tenant_id=str(uuid.uuid4()) if case == "foreign" else tenant,
+            user_id=str(uuid.uuid4()) if case == "wrong-user" else user,
+            deleted_at={"naive": stamp[:19], "invalid": "bad"}.get(case, stamp),
+            banned=1 if case == "wrong-type" else case == "active",
+        ))
+
+    client_type = httpx.AsyncClient
+    async with client_type(transport=httpx.ASGITransport(app=_app()), base_url="http://test") as client:
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client_type(transport=httpx.MockTransport(respond), **kw))
+        response = await client.post(f"/api/v1/operator/users/{user}/soft-delete",
+                                     headers=headers, json={"reason": "remove profile"})
+    assert len(calls) == 1
+    assert response.status_code == {"active": 200, "lifted": 200, "denied": 403, "missing": 404}.get(case, 503)
+    if response.status_code == 200:
+        assert response.json() == dict(user_id=user, deleted_at=stamp, banned=case == "active")
