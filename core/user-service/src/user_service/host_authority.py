@@ -5,8 +5,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, text
-from controlplane_db.models import Tenant
+from sqlalchemy import text
 from controlplane_tenancy.tenant_guc import set_current_tenant_id_guc
 from controlplane_tenancy.tenant_membership import get_tenant_membership_row, get_tenant_role_group_ids, get_active_tenant_role_member
 from operator_ban_store import active_ban
@@ -14,12 +13,35 @@ from operator_ban_store import active_ban
 from user_service import registration_ban_fixture
 from user_service.host_facts import Facts, Member, Query, authenticate
 from user_service.scope_api import legacy_scope_guard
+from user_service.plane_read import NO_STORE, plane_post
 
 router = APIRouter(prefix='/internal/host-authority',dependencies=[Depends(legacy_scope_guard)])
+
+
+async def tenant_activity(body: Query, request: Request):
+    from user_service.authority_routes import enabled
+
+    if request.headers.getlist("x-tenant-id") != [str(body.tenant_id)]:
+        raise HTTPException(403, "Tenant mismatch", headers=NO_STORE)
+    query = dict(tenant_id=str(body.tenant_id), request_id=str(body.request_id), scoped=enabled())
+    unavailable = "Host tenant status unavailable"
+    data = await plane_post(query, request.headers["authorization"], operation="host-tenant",
+                            token_env_var="PLANE_USER_HOST_TENANT_TOKEN", unavailable=unavailable)
+    if (not isinstance(data, dict) or set(data) != {*query, "active"}
+            or data["scoped"] is not query["scoped"]
+            or data["tenant_id"] != query["tenant_id"] or data["request_id"] != query["request_id"]
+            or (type(data["active"]) is not bool and (query["scoped"] or data["active"] is not None))):
+        raise HTTPException(503, unavailable, headers=NO_STORE)
+    return data["active"]
+
 
 @router.post('',response_model=Facts,dependencies=[Depends(authenticate)])
 async def lookup(body: Query, request: Request, response: Response):
     response.headers['Cache-Control']='no-store'
+    if body.operation == "tenant-active":
+        active = await tenant_activity(body, request)
+        return Facts(request_id=body.request_id, tenant_id=body.tenant_id, operation=body.operation,
+                     observed_at=datetime.now(UTC), active=active)
     if request.headers.get('X-Tenant-ID')!=str(body.tenant_id):
         raise HTTPException(403,'Tenant header must match the identity query')
     result=Facts(request_id=body.request_id,tenant_id=body.tenant_id,operation=body.operation,observed_at=datetime.now(UTC))
@@ -27,14 +49,7 @@ async def lookup(body: Query, request: Request, response: Response):
         async with session.begin():
             await session.execute(text('SET TRANSACTION READ ONLY'))
             await set_current_tenant_id_guc(session,body.tenant_id)
-            if body.operation=='tenant-active':
-                from user_service.authority_routes import enabled
-                if enabled():
-                    from user_service.scoped_authority import active_tenant
-                    result.active=await active_tenant(session,body.tenant_id)
-                else:
-                    result.active=await session.scalar(select(Tenant.is_active).where(Tenant.id==body.tenant_id))
-            elif body.operation=='member':
+            if body.operation=='member':
                 is_fixture = body.subject == registration_ban_fixture.SUBJECT
                 if is_fixture and not registration_ban_fixture.configured_manifest():
                     return result

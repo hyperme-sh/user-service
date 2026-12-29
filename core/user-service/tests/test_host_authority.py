@@ -53,21 +53,62 @@ async def query(s,operation='tenant-active',headers=None,**fields):
         assert response.headers['cache-control']=='no-store'
     return response
 
-async def test_tenant_status_and_read_only_transaction(facts_owner,monkeypatch):
-    s=facts_owner
-    from user_service import host_authority
-    original=host_authority.set_current_tenant_id_guc
-    async def readonly(session,tenant):
-        assert await session.scalar(text('SHOW transaction_read_only'))=='on'
-        return await original(session,tenant)
-    monkeypatch.setattr(host_authority,'set_current_tenant_id_guc',readonly)
-    assert (await query(s)).json()['active'] is True
-    async with s.root.begin() as db:await db.execute(text('UPDATE tenants SET is_active=false WHERE id=:id'),{'id':s.tenant})
-    assert (await query(s)).json()['active'] is False
-    other=uuid.uuid4();headers=dict(s.headers,**{'X-Tenant-ID':str(other)})
-    assert (await query(s,headers=headers,tenant_id=str(other))).json()['active'] is None
+@pytest.mark.parametrize("scoped,active", [(True, True), (True, False), (False, None), (False, True)])
+async def test_tenant_status_without_database(monkeypatch, tmp_path, scoped, active):
+    import json
 
-async def test_bound_membership_and_host_group_identifiers(facts_owner):
+    tenant = uuid.uuid4()
+    key = tmp_path / "host"
+    key.write_text("a" * 64)
+    monkeypatch.setenv("HOST_IDENTITY_OWNER_TOKEN_FILE", str(key))
+    monkeypatch.setenv("PLANE_USER_HOST_TENANT_TOKEN", "tenant-read")
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.invalid")
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1" if scoped else "0")
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    headers = {"Authorization": "Bearer " + key.read_text(), "X-Tenant-ID": str(tenant)}
+    request_id = str(uuid.uuid4())
+    expected = dict(tenant_id=str(tenant), request_id=request_id, scoped=scoped)
+    replies = []
+
+    def handle(request):
+        assert request.url == "https://plane.invalid/api/v1/hypermesh/internal/user/host-tenant"
+        assert request.headers["authorization"] == "Bearer tenant-read"
+        assert request.headers["x-tenant-id"] == str(tenant)
+        assert json.loads(request.content) == expected
+        return replies.pop(0)
+
+    client_type = httpx.AsyncClient
+    async with client_type(transport=httpx.ASGITransport(app), base_url="http://owner.test") as client:
+        s = SimpleNamespace(client=client, tenant=tenant, headers=headers)
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client_type(transport=httpx.MockTransport(handle), **kw))
+        duplicate = list(headers.items()) + [("X-Tenant-ID", str(tenant))]
+        assert (await query(s, headers=duplicate)).status_code == 403
+        valid = dict(expected, active=active)
+        replies.append(httpx.Response(200, json=valid))
+        reply = await query(s, request_id=request_id)
+        assert reply.status_code == 200 and reply.json()["active"] is active
+        invalid = [dict(valid, tenant_id=str(uuid.uuid4())), dict(valid, request_id=str(uuid.uuid4())),
+                   dict(valid, scoped=not scoped), dict(valid, active=1), expected]
+        if scoped:
+            invalid.append(dict(valid, active=None))
+        for data in invalid:
+            replies.append(httpx.Response(200, json=data))
+            assert (await query(s, request_id=request_id)).status_code == 503
+        replies.append(httpx.Response(503))
+        assert (await query(s, request_id=request_id)).status_code == 503
+        assert not replies
+
+
+async def test_bound_membership_and_host_group_identifiers(facts_owner, monkeypatch):
+    from user_service import host_authority
+    original = host_authority.set_current_tenant_id_guc
+
+    async def readonly(session, tenant):
+        assert await session.scalar(text('SHOW transaction_read_only')) == 'on'
+        return await original(session, tenant)
+
+    monkeypatch.setattr(host_authority, 'set_current_tenant_id_guc', readonly)
     s=facts_owner
     first=(await query(s,'member',subject=s.subject)).json()['member']
     assert first['id']==str(s.user) and first['keycloak_sub']==s.subject and first['host_group'] is True
