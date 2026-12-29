@@ -81,3 +81,19 @@ async def soft_delete(tenant_id, session, user_id, reason):
     except ValueError:
         raise HTTPException(503, unavailable, headers=NO_STORE) from None
     return dict(user_id=str(user_id), deleted_at=data["deleted_at"], banned=data["banned"])
+
+
+async def suspend(tenant_id, session, entry, reason):
+    if not session or not session.strip():
+        raise HTTPException(403, "Operator session required", headers=NO_STORE)
+    unavailable = "Suspension audit unavailable"
+    data = await plane_post(
+        dict(entry, tenant_id=str(tenant_id), reason=reason), None, operation="operator/suspend",
+        token_env_var="PLANE_USER_OPERATOR_EDIT_TOKEN", operator_session=session,
+        unavailable=unavailable, errors={403: "Current network administrator required"}, max_bytes=4096,
+    )
+    if (not isinstance(data, dict) or set(data) != {"tenant_id", "suspend", "ban_rows"}
+            or data["tenant_id"] != str(tenant_id) or data["suspend"] != entry
+            or type(data["ban_rows"]) is not int or data["ban_rows"] < 0):
+        raise HTTPException(503, unavailable, headers=NO_STORE)
+    return dict(suspend=entry, ban_rows=data["ban_rows"])
