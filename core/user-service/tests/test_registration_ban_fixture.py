@@ -10,7 +10,6 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from test_fixture_bootstrap import MANIFEST, bootstrap
-from historical_fixtures import registration_ban_fixture as setup_ban
 from user_service import registration_ban_fixture as fixture
 from user_service.host_authority import router as facts
 from user_service.identity_api import router as identity
@@ -38,19 +37,19 @@ def sealed_owner(empty_authority_owner, monkeypatch):
     monkeypatch.setenv("USER_TEST_FIXTURE_GENERATION", fixture.GENERATION)
     monkeypatch.setenv("USER_TEST_FIXTURE_SHA256", seed["manifest_sha256"])
     with pytest.raises(ValueError, match="Nonprivileged TEST User schema owner required"):
-        setup_ban.provision(engine, activation, OBSERVED)
+        fixture.provision(engine, activation, OBSERVED)
     # The disposable test fixture deliberately uses an independent database/schema name.
-    monkeypatch.setattr(setup_ban, "require_test_owner", lambda db: None)
+    monkeypatch.setattr(fixture, "require_test_owner", lambda db: None)
     return engine, activation
 
 
 @pytest.fixture
 async def installed(sealed_owner, monkeypatch, tmp_path):
     engine, activation = sealed_owner
-    result = setup_ban.provision(engine, activation, OBSERVED)
-    assert setup_ban.provision(engine, activation, OBSERVED) == result
+    result = fixture.provision(engine, activation, OBSERVED)
+    assert fixture.provision(engine, activation, OBSERVED) == result
     with engine.begin() as db:
-        setup_ban.seed_scope(db, fixture.TENANT)
+        fixture.seed_scope(db, fixture.TENANT)
         assert db.execute(text("""
             SELECT id,lifted_at FROM operator_bans WHERE subject_id=:group
         """), fixture.BINDINGS).all() == [(fixture.BAN, None)]
@@ -111,7 +110,7 @@ async def test_fixture_member_resolves_to_only_the_permanently_banned_group(inst
         assert options["operation"] == "host-tenant"
         assert caller == "Bearer " + app.purpose_key
         with app.engine.begin() as db:
-            setup_ban.seed_scope(db, fixture.TENANT, fixture.NETWORK)
+            fixture.seed_scope(db, fixture.TENANT, fixture.NETWORK)
             active = db.scalar(text("""
                 SELECT t.is_active AND n.enabled FROM tenants t
                 JOIN authority_tenants a ON a.tenant_id=t.id
@@ -159,7 +158,7 @@ async def test_fixture_scope_and_ordinary_host_bans_are_independent(installed):
     assert (await fact(app, "bans", {"users": [other["id"], POSITIVE],
                                     "groups": other["group_ids"]})).json()["banned"] is False
     with app.engine.begin() as db:
-        setup_ban.seed_scope(db, fixture.TENANT)
+        fixture.seed_scope(db, fixture.TENANT)
         db.execute(text("""
             INSERT INTO operator_bans (id,tenant_id,subject_kind,subject_id,reason,created_by,created_at)
             VALUES (:id,:tenant,'user',:user,'ordinary ban','contract',now())
@@ -180,7 +179,7 @@ async def test_drift_cannot_fall_through_to_an_unbanned_host_member(installed, c
         "ordinary-grant": "UPDATE organization_memberships SET can_purchase_leases=true WHERE user_id=:member",
     }[change]
     with app.engine.begin() as db:
-        setup_ban.seed_scope(db, fixture.TENANT)
+        fixture.seed_scope(db, fixture.TENANT)
         db.execute(text(statement), fixture.BINDINGS | {
             "shared": SHARED_GROUP, "id": uuid.uuid4(),
             "positive": fixture.identifier(fixture.GENERATION, "member", fixture.TENANT, POSITIVE),
@@ -189,7 +188,7 @@ async def test_drift_cannot_fall_through_to_an_unbanned_host_member(installed, c
     assert await command(app, "host-scope") is None
     assert (await fact(app, "member", {"subject": fixture.SUBJECT})).json()["member"] is None
     with pytest.raises(ValueError, match="fixture differs"):
-        setup_ban.provision(app.engine, app.activation, OBSERVED)
+        fixture.provision(app.engine, app.activation, OBSERVED)
 
 
 @pytest.mark.parametrize(("key", "value"), [
@@ -223,7 +222,7 @@ def test_seed_refuses_mismatched_owner_inputs(sealed_owner, key, value):
     else:
         observed = observed | {key: value}
     with pytest.raises(ValueError, match="TEST"):
-        setup_ban.provision(engine, activation, observed)
+        fixture.provision(engine, activation, observed)
     with engine.begin() as db:
-        setup_ban.seed_scope(db, fixture.TENANT)
+        fixture.seed_scope(db, fixture.TENANT)
         assert db.scalar(text("SELECT count(*) FROM operator_bans")) == 0

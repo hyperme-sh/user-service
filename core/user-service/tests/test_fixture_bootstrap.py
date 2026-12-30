@@ -151,7 +151,7 @@ def test_seed_is_fresh_only_and_cannot_repair_existing_roles(empty_authority_own
 
 @pytest.mark.parametrize("synthetic", [False, True])
 def test_owner_adopts_only_the_observed_roleless_member(empty_authority_owner, monkeypatch, synthetic):
-    from historical_fixtures import startup_github_fixture as fixture
+    from user_service import startup_github_fixture as fixture
 
     engine = empty_authority_owner
     baseline = bootstrap(engine)
@@ -193,7 +193,7 @@ def test_owner_adopts_only_the_observed_roleless_member(empty_authority_owner, m
 
 
 def test_synthetic_member_requires_its_own_provider_and_distinct_subject():
-    from historical_fixtures import startup_github_fixture as fixture
+    from user_service import startup_github_fixture as fixture
 
     subject, upstream, tenant = (str(uuid.uuid4()) for _ in range(3))
     activation = {"tenant_id": tenant, "manifest_sha256": "a" * 64, "subjects_sha256": "b" * 64}

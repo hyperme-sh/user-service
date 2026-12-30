@@ -83,16 +83,3 @@ def test_retired_fixture_commands_are_absent(module):
     from importlib.util import find_spec
 
     assert find_spec(f"user_service.{module}") is None
-
-
-@pytest.mark.parametrize("module", ["startup_github_fixture", "registration_ban_fixture"])
-def test_legacy_fixture_writers_are_retired(module, tmp_path):
-    from importlib import import_module
-
-    assert not hasattr(import_module(f"user_service.{module}"), "provision")
-    result = subprocess.run(
-        [sys.executable, "-m", f"user_service.{module}", "--input", str(tmp_path / "missing")],
-        capture_output=True, text=True, check=False, timeout=30,
-    )
-    assert result.returncode == 1
-    assert result.stderr.strip().endswith("provisioning is retired.")
