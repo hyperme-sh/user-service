@@ -6,7 +6,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 
-from user_service.reconcile_identity_rls import reconcile, _snapshot, _digest
+from historical_identity_policies import reconcile, _snapshot, _digest
 
 
 @pytest.fixture

@@ -11,3 +11,10 @@ Only the current Plane grant supplies roles, groups and permissions. User
 returns a null decision for nonmembers. A malformed or unavailable decision
 returns 503. No lookup is cached and login never provisions membership.
 Payment checks UUID budget creation and readback after Auth issues the session.
+
+## Historical tenant policies
+
+Plane owns schema changes under [HM-041](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md).
+User no longer accepts a database URL file to inspect or rewrite historical
+identity policies. Tenant-switch tests still exercise both the fresh schema
+and the repaired historical schema with restricted PostgreSQL roles.
