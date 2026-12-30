@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from user_service import s3rch_forum_renter_fixture as fixture
+from historical_fixtures import s3rch_forum_renter_fixture as fixture
 
 ACTIVATION = {"manifest_sha256": "a" * 64, "subjects_sha256": "b" * 64,
               "tenant": str(fixture.TENANT), "organization": str(fixture.ORG)}

@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from test_fixture_bootstrap import bootstrap, DATA, BINDINGS, MANIFEST, ISSUER
-from user_service.first_login_fixture import fixture
+from historical_fixtures.first_login_fixture import fixture
 
 
 def invoke(owner, journal, action, manifest=DATA):
@@ -107,7 +107,7 @@ def test_invalid_fixture_refused(empty_authority_owner, tmp_path, change):
 
 
 def test_crash_after_journal_write_rolls_back_and_can_restore(empty_authority_owner, tmp_path, monkeypatch):
-    import user_service.first_login_fixture as module
+    import historical_fixtures.first_login_fixture as module
     owner = empty_authority_owner
     bootstrap(owner)
     before = profile(owner)
@@ -160,7 +160,7 @@ def test_undeclared_tenant_cascade_cannot_delete_hidden_membership(empty_authori
 
 
 def test_interrupted_journal_publication_leaves_no_invalid_recovery_record(empty_authority_owner, tmp_path, monkeypatch):
-    import user_service.first_login_fixture as module
+    import historical_fixtures.first_login_fixture as module
     owner = empty_authority_owner
     bootstrap(owner)
     before = profile(owner)
@@ -209,7 +209,7 @@ async def test_deactivated_tenant_profile_restored_in_place(empty_authority_owne
 
 
 def test_journal_stays_in_the_open_private_directory(tmp_path):
-    from user_service.first_login_fixture import open_journal_directory, read_private, write_new
+    from historical_fixtures.first_login_fixture import open_journal_directory, read_private, write_new
 
     directory = tmp_path / 'private'
     directory.mkdir(mode=0o700)
@@ -225,7 +225,7 @@ def test_journal_stays_in_the_open_private_directory(tmp_path):
 
 
 def test_existing_journal_is_preserved(tmp_path):
-    from user_service.first_login_fixture import open_journal_directory, read_private, write_new
+    from historical_fixtures.first_login_fixture import open_journal_directory, read_private, write_new
 
     with open_journal_directory(tmp_path / 'journal.json') as journal:
         write_new(journal, {'binding': 'original'})

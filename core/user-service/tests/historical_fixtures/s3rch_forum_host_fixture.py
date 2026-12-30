@@ -1,12 +1,9 @@
 """Provision the declared s3r.ch TEST Host owner from a verified IdP observation."""
 
-import json
-import os
 import re
-import sys
 from uuid import UUID
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from user_service.fixture_bootstrap import identifier
 from user_service.fixture_topology import scope
@@ -158,18 +155,3 @@ def provision(engine, activation, observed, *, enabled=True):
 def result(state, profile):
     return {"state": state, "tenant": str(TENANT),
             "organization": str(ORG), "user_id": str(profile), "subject": str(SUBJECT)}
-
-
-if __name__ == "__main__":
-    try:
-        payload = json.loads(sys.stdin.buffer.read(4097))
-        if (set(payload) != {"activation", "observation", "enabled"} or type(payload["enabled"]) is not bool
-                or os.environ.get("USER_TEST_FORUM_HOST_OWNER_ENABLED") != "1"):
-            raise ValueError("Explicit TEST owner inputs required")
-        engine = create_engine(os.environ["USER_FIXTURE_DATABASE_URL"])
-        try:
-            print(json.dumps(provision(engine, payload["activation"], payload["observation"], enabled=payload["enabled"])))
-        finally:
-            engine.dispose()
-    except Exception:
-        raise SystemExit("User-owned TEST forum Host owner provisioning refused") from None

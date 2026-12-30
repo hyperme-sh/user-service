@@ -1,17 +1,11 @@
-"""Reversible, owner-only TEST lifecycle for the declared unassociated actor.
-
-Not a public API. Infra must fence acceptance, stop existing sessions, and retain
-this private journal through logout/restoration. No identity-provider mutation.
-"""
-import argparse
+"""Historical first-login journal and restoration tests."""
 import hashlib
 import json
 import os
-from pathlib import Path
 import secrets
 import stat
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from user_service.fixture_bootstrap import validate, identifier
 from user_service.operator_output import open_private_output_parent as open_journal_directory
 
@@ -204,28 +198,3 @@ def fixture(engine, manifest_raw, bindings_raw, journal, action, *, generation, 
             db.execute(text('INSERT INTO authority_fixture_accounts SELECT * FROM json_populate_record(NULL::authority_fixture_accounts,CAST(:row AS json))'),
                        {'row': json.dumps(snapshot['mapping'])})
         return {'restored': action == 'restore', 'changed': True}
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=ACTIONS)
-    parser.add_argument('--manifest', type=Path, required=True)
-    parser.add_argument('--subjects', type=Path, required=True)
-    parser.add_argument('--journal', type=Path, required=True)
-    args = parser.parse_args()
-    if os.environ.get('USER_TEST_FIRST_LOGIN_ENABLED') != '1':
-        raise SystemExit('Explicit TEST owner lifecycle selection required')
-    raw = args.manifest.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != os.environ.get('USER_TEST_FIXTURE_SHA256'):
-        raise SystemExit('Configured TEST manifest differs')
-    engine = create_engine(os.environ['USER_FIXTURE_DATABASE_URL'])
-    try:
-        result = fixture(engine, raw, args.subjects.read_bytes(), args.journal, args.action,
-                         generation=os.environ['USER_TEST_FIXTURE_GENERATION'], issuer=os.environ['KEYCLOAK_ISSUER'])
-        print(json.dumps(result))
-    finally:
-        engine.dispose()
-
-
-if __name__ == '__main__':
-    main()

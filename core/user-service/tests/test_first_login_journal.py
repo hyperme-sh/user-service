@@ -2,7 +2,7 @@
 
 import pytest
 
-from user_service.first_login_fixture import open_journal_directory, read_private, write_new
+from historical_fixtures.first_login_fixture import open_journal_directory, read_private, write_new
 
 
 def test_journal_opens_relative_to_a_real_private_directory(tmp_path, monkeypatch):

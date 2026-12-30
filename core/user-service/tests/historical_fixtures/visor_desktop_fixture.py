@@ -1,16 +1,17 @@
 """Add an explicitly declared member to the canonical TEST User owner."""
-import argparse
 import hashlib
 import json
-from pathlib import Path
 import uuid
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from user_service.fixture_bootstrap import S3RCH_TEST_TENANT, identifier, validate
 from user_service.fixture_topology import plan as plan_topology
 from user_service.fixture_topology import startup_nightly_tenant
-from user_service.second_host_fixture import AFTER as SECOND_HOST_AFTER, BEFORE as SECOND_HOST_BEFORE
+
+# Exact input and output of infra #701. Neither manifest is received from an API.
+SECOND_HOST_BEFORE = "1b71954639d6c407a3760664239dc2fe6f994269a161564e57a413186a22f56f"
+SECOND_HOST_AFTER = "78d5697e99687b238ac1f59d416571a03688ee5c4e398b21181b73e3bd5b84a3"
 
 ISSUER = "https://auth.test.hyperme.sh/realms/controlplane"
 GENERATION = "test-reset-v1"
@@ -257,21 +258,3 @@ def verify_flags_scope(db, args):
         )
     """), args):
         raise ValueError("Unexpected scope for the Flags TEST member")
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("previous", "desired", "previous-bindings", "desired-bindings", "database-url-file"):
-        parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--fixture", choices=FIXTURES, default=RENTER["key"])
-    parser.add_argument("--topology-predecessor", action="append", type=Path, default=[],
-                        help="Original provider and intermediate manifests in chronological order")
-    options = parser.parse_args()
-    engine = create_engine(options.database_url_file.read_text().strip())
-    try:
-        print(json.dumps(apply(engine, options.previous.read_bytes(), options.desired.read_bytes(),
-                               options.previous_bindings.read_bytes(), options.desired_bindings.read_bytes(),
-                               fixture=options.fixture,
-                               topology_predecessors=[path.read_bytes() for path in options.topology_predecessor])))
-    finally:
-        engine.dispose()

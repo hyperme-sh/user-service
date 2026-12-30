@@ -212,3 +212,11 @@ The [TEST topology planner](../test-fixture-topology.md) compares manifests
 offline. User no longer accepts a database URL file to adopt a tenant or
 apply or reverse a topology change. Other fixture commands still use the
 shared tenant and network scope helper.
+
+## Retired TEST fixture commands
+
+The User package no longer provisions the second host, Visor desktop member,
+Flags run member, or s3r.ch forum host and renter through standalone database
+commands. The [first-login lifecycle](../first-login-test-fixture.md) is
+also confined to regression tests. This does not change deployed identities
+or grants. Infra still uses the separate Portal Switch fixture.

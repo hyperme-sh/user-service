@@ -1,12 +1,9 @@
 """Provision or withdraw the ordinary membership for one CI-owned TEST identity."""
 
-import json
-import os
 import re
-import sys
 from uuid import UUID
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from user_service.fixture_bootstrap import identifier
 from user_service.fixture_topology import scope
@@ -121,26 +118,3 @@ def reconcile(engine, activation, observation):
                 """), params | {"profile": expected})
     return {"run": observation["run"], "subject": str(subject), "member": str(profile),
             "state": "member" if create else "withdrawn"}
-
-
-def main():
-    if os.environ.get("USER_TEST_FLAGS_RUN_MEMBER_ENABLED") != "1":
-        raise ValueError("Explicit TEST Flags membership configuration required")
-    raw = sys.stdin.buffer.read(4097)
-    if len(raw) > 4096:
-        raise ValueError("Bounded Flags workload input required")
-    payload = json.loads(raw)
-    if not isinstance(payload, dict) or set(payload) != {"activation", "observation"}:
-        raise ValueError("Exact TEST workload input required")
-    engine = create_engine(os.environ["USER_FIXTURE_DATABASE_URL"])
-    try:
-        print(json.dumps(reconcile(engine, payload["activation"], payload["observation"])))
-    finally:
-        engine.dispose()
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    except Exception:
-        raise SystemExit("User-owned TEST Flags membership refused") from None
