@@ -48,7 +48,7 @@ def install(engine):
             is None
         ):
             raise ValueError("Install the User owner baseline first")
-        # Immutable baseline is shipped in the separate image-local owner bundle.
+        # Legacy Infra bootstrap requires the original baseline identity.
         baseline = "440fb48049959f5b3a8338ec0ba21e32b91e6ec23628e5bcc7191092b12b2e03"
         if db.execute(
             text("SELECT revision,sha256 FROM owner_schema_version")
