@@ -18,3 +18,9 @@ def test_schema_command_refuses_database_file(module, tmp_path):
     )
     assert result.returncode == 1
     assert result.stderr.strip().endswith("User schema commands are retired. Plane owns migrations.")
+
+
+def test_wallet_installer_is_absent():
+    from importlib.util import find_spec
+
+    assert find_spec("user_service.wallet_command_schema") is None

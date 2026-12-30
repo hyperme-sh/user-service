@@ -271,9 +271,8 @@ rejected binding is also recorded so a delayed retry cannot change the decision.
 Responses contain `command_id`, `status` (`applied` or `rejected`) and either
 `binding` or `detail`. Existing callers without an ID retain their response shape.
 
-The owner deployment runs `python -m user_service.wallet_command_schema
---database-url-file PATH` using its schema-owner connection before Auth adopts
-this contract, and grants the existing runtime role access to
-`user_wallet_commands`. No startup migration or new runtime privilege is needed.
+Plane migration 0078 provisions `user_wallet_commands`. User no longer ships
+a standalone wallet schema installer. The existing full worker still requires
+the table in its database until wallet writes move to Plane over HTTP.
 Command results are durable, contain no signatures and must remain for as long
 as Auth can retry a command. Do not remove them as part of nonce expiry cleanup.
