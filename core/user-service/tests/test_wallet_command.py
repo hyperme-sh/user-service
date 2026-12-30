@@ -57,9 +57,7 @@ async def test_rejected_command_remains_rejected(monkeypatch):
 async def test_postgres_concurrent_delivery_and_rollback(authority, monkeypatch):
     import asyncio
     from sqlalchemy import text
-    from user_service.wallet_command_schema import install
-    install(authority.sync)
-    install(authority.sync)
+    prepare_wallet_commands(authority.sync)
     args = dict(command_id=uuid.uuid4(), subject='concurrent', email=None, wallet_address='0x'+'22'*20)
     async def deliver():
         async with authority.maker() as db, db.begin():
@@ -103,8 +101,7 @@ async def test_capability_is_advertised_only_after_schema_installation(table,ver
 async def test_competing_address_decision_stays_rejected_after_address_is_freed(authority):
     import asyncio
     from sqlalchemy import text
-    from user_service.wallet_command_schema import install
-    install(authority.sync)
+    prepare_wallet_commands(authority.sync)
     address='0x'+'44'*20
     commands=[dict(command_id=uuid.uuid4(),subject='address-claim-'+str(i),email=None,wallet_address=address) for i in range(2)]
     async def deliver(command):
@@ -135,3 +132,14 @@ def test_wallet_commands_import_independently_of_auth_payout_code():
         capture_output=True, text=True, timeout=20,
     )
     assert result.returncode == 0, result.stderr
+
+
+def prepare_wallet_commands(engine):
+    """Test fixture for Plane migration 0078 while User still writes locally."""
+    with engine.begin() as db:
+        db.exec_driver_sql("""CREATE TABLE IF NOT EXISTS user_wallet_commands (
+    id uuid PRIMARY KEY,
+    payload_hash char(64) NOT NULL,
+    result jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+)""")

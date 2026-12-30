@@ -197,3 +197,7 @@ Plane owns migrations under [HM-041](https://github.com/hyperme-sh/docs/blob/mai
 The standalone User authority, API-key and startup schema commands exit with
 an error before reading credentials. Infra's legacy identity bootstrap still
 calls the Python installers directly while that path moves to Plane.
+
+Plane migration 0078 provisions wallet command outcomes. User no longer
+ships the wallet schema installer. Existing full workers still use local
+wallet transactions and require the existing table and its retained results.
