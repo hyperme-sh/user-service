@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from user_service.host_facts import Facts, Query, authenticate
+from user_service.plane_host_tenant import tenant_activity
 from user_service.plane_read import NO_STORE, plane_post
 from user_service.scope_api import legacy_scope_guard
 
@@ -31,6 +32,9 @@ async def predicate(query, caller, *, test_registration=False):
 
 @router.post("/internal/host-authority", response_model=Facts, dependencies=[Depends(authenticate)])
 async def lookup(body: Query, request: Request, response: Response):
+    if body.operation == "tenant-active":
+        response.headers.update(NO_STORE)
+        return await tenant_activity(body, request)
     if body.operation != "bans":
         raise HTTPException(503, "User Plane operations unavailable", headers=NO_STORE)
     if request.headers.getlist("x-tenant-id") != [str(body.tenant_id)]:

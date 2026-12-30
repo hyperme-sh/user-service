@@ -1,6 +1,5 @@
 """Normal authenticated owner checks and organization-scoped member administration."""
 
-import os
 from typing import Literal
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -10,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.infrastructure.persistence.db_session import get_db_session
 from auth_service.schemas import AuthMeResponse
 from auth_service.deps import get_access_token_claims
+from user_service.scope_api import scoped_authority_enabled
 from user_service.deps import get_current_user, require_matched_tenant
 from user_service.scoped_authority import (
     allowed,
@@ -123,7 +123,7 @@ class Check(BaseModel):
 
 
 def enabled():
-    return os.environ.get("USER_SCOPED_AUTHORITY_REQUIRED") == "1"
+    return scoped_authority_enabled()
 
 
 @router.post("/authority/check")

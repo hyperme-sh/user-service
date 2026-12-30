@@ -12,9 +12,9 @@ Track the [Plane migration](https://github.com/hyperme-sh/plane/issues/28).
 
 ## Host ban checks
 
-The staged process serves only the `bans` operation at
+The staged process serves `bans` and [tenant status](#host-tenant-status) at
 `POST /api/v1/internal/host-authority`. The caller presents the existing
-`HOST_IDENTITY_OWNER_TOKEN_FILE` credential and one tenant header. User
+`HOST_IDENTITY_OWNER_TOKEN_FILE` credential and one tenant header. For bans, User
 sends the bounded subject lists to the [Plane predicate](https://github.com/hyperme-sh/plane/pull/66)
 at the HTTPS origin in `HYPERMESH_PLANE_URL` or `PLANE_SERVICE_URL` with a
 separate `PLANE_USER_BANS_TOKEN`. Missing data, errors or mismatched replies
@@ -22,8 +22,7 @@ do not authorize admission. User makes no local database lookup.
 
 Keep this token unset until Plane is authoritative for bans, including
 the TEST registration group. The staged process still cannot provide
-membership or tenant-active facts. The full process retains its existing
-read path alongside its legacy writes.
+host membership. The full process retains its existing ban reads and writes.
 
 ### TEST Host registration
 
@@ -179,17 +178,19 @@ unexpected confirmation, 25 for changed membership and 26 for transport
 failure. Other failures return 1. No failure prints response data. An empty
 lookup stops before confirmation and never grants membership.
 
-## Full User host tenant status
+## Host tenant status
 
 For [HM-041](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md),
-the full User worker resolves `tenant-active` through
+both staged and full User workers resolve `tenant-active` through
 [Plane](https://github.com/hyperme-sh/plane/pull/195) over HTTPS using
 `PLANE_USER_HOST_TENANT_TOKEN`. User supplies the configured scope mode
 and verifies the echoed tenant, request ID and mode. Scoped reads require
 an active tenant on an enabled network. Unscoped reads preserve null for
 an unknown tenant. A failed or mismatched response returns 503 without a
-local database fallback. Staged User still serves only its existing host
-ban operations. See the [integration scenario](https://github.com/hyperme-sh/spanopticon/pull/337).
+local database fallback. The private HTTP exception for the TEST registration
+ban check does not apply to tenant status. An HTTP-only Plane origin returns
+503. Tenant status grants no membership or host access.
+See the [full worker integration scenario](https://github.com/hyperme-sh/spanopticon/pull/337).
 
 ## Schema provisioning
 

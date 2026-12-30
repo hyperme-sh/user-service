@@ -217,3 +217,20 @@ def test_lab_bans_only_one_device_and_exact_owner(registration, blocked):
                    dict(devices=[str(uuid4()), str(uuid4())]), dict(tenant_id=str(uuid4()))):
         assert s.client.post(url, headers=s.headers, json={**s.query, **change}).status_code in (403, 422)
     assert len(s.seen) == 1
+
+
+def test_staged_tenant_activity_keeps_host_boundaries(staged, monkeypatch):
+    s = staged
+    query = dict(s.query, operation="tenant-active", groups=[])
+    assert s.client.post(PATH, json=query).status_code == 401
+    member = dict(query, operation="member", subject="host")
+    assert s.client.post(PATH, headers=s.headers, json=member).status_code == 503
+    for token in ("", "a" * 64):
+        monkeypatch.setenv("PLANE_USER_HOST_TENANT_TOKEN", token)
+        assert s.client.post(PATH, headers=s.headers, json=query).status_code == 503
+    monkeypatch.setenv("PLANE_USER_HOST_TENANT_TOKEN", "tenant-read")
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "http://plane:8000")
+    reply = s.client.post(PATH, headers=s.headers, json=query)
+    assert reply.status_code == 503
+    assert reply.headers["cache-control"] == "no-store"
+    assert not s.seen

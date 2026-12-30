@@ -118,7 +118,7 @@ async def test_fixture_member_resolves_to_only_the_permanently_banned_group(inst
             """), {"tenant": fixture.TENANT})
         return dict(query, active=active)
 
-    monkeypatch.setattr("user_service.host_authority.plane_post", tenant_status)
+    monkeypatch.setattr("user_service.plane_host_tenant.plane_post", tenant_status)
     assert (await fact(app, "tenant-active", {})).json()["active"] is True
     assert await command(app, "host-setup") == {"user_id": str(fixture.MEMBER)}
     assert await command(app, "host-scope") == {

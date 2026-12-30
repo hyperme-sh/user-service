@@ -33,15 +33,19 @@ async def service_caller(request: Request):
     return callers[0]
 
 
+def scoped_authority_enabled() -> bool:
+    return os.environ.get("USER_SCOPED_AUTHORITY_REQUIRED") == "1"
+
+
 async def legacy_scope_guard(request: Request):
     if (
         os.environ.get("USER_SCOPE_GENERATION")
         or getattr(request.app.state, "scope_generation", None)
-    ) and os.environ.get("USER_SCOPED_AUTHORITY_REQUIRED") != "1":
+    ) and not scoped_authority_enabled():
         raise HTTPException(403, "Canonical current authority is required")
 
     if (
-        os.environ.get("USER_SCOPED_AUTHORITY_REQUIRED") == "1"
+        scoped_authority_enabled()
         and request.path_params.get("organization_id") is not None
     ):
         # These existing routes have their own normal authentication dependency.
