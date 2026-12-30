@@ -220,3 +220,23 @@ Flags run member, or s3r.ch forum host and renter through standalone database
 commands. The [first-login fixture](../first-login-test-fixture.md) is
 also confined to regression tests. This does not change deployed identities
 or grants. Infra still uses the separate Portal Switch fixture.
+
+## Rebuilding TEST fixtures
+
+The existing User commands remain available while [#250](https://github.com/hyperme-sh/user-service/issues/250)
+is open for these writes. After the canonical TEST generation, tenant and
+provider identities exist, the following commands can recreate their bindings.
+Normal startup does not run them.
+
+- `python -m user_service.startup_github_fixture --input DECLARATION` provisions
+  the GitHub broker member with `USER_TEST_GITHUB_MEMBER_ENABLED=1`.
+  For the synthetic member resolved by Auth's `/startup/identity/synthetic-member`
+  route, append `--synthetic` and set `USER_TEST_NIGHTLY_MEMBER_ENABLED=1`.
+  Both modes read `USER_FIXTURE_DATABASE_URL` and require a declaration with
+  `activation` and `broker` matching the installed generation and provider.
+- The [registration ban command](../test-registration-ban-fixture.md) provisions
+  the dedicated membership, group ban and audit record before a registration
+  denial check. The serving checks only verify existing bindings.
+
+Keep each command until its replacement can recreate the corresponding
+fixture after a TEST reset or its consumers are retired.
