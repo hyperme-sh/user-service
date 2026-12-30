@@ -207,3 +207,8 @@ owns the identity baseline and scope tables. User no longer includes the
 standalone baseline command or scope installer. The older schema with
 service-specific event tables remains a test fixture only. This change
 does not move live outbox writes or alter existing databases.
+
+The [TEST topology planner](../test-fixture-topology.md) compares manifests
+offline. User no longer accepts a database URL file to adopt a tenant or
+apply or reverse a topology change. Other fixture commands still use the
+shared tenant and network scope helper.

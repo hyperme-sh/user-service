@@ -1214,7 +1214,7 @@ def test_successor_requires_exact_seed_and_packaged_contract(monkeypatch):
 
 
 def test_product_tenant_adoption_is_atomic_and_repeatable(empty_authority_owner):
-    from user_service.adopt_test_tenant import _install
+    from historical_tenant_topology import _install
     from user_service.fixture_bootstrap import S3RCH_TEST_TENANT
 
     engine = empty_authority_owner
