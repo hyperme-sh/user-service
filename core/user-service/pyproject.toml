@@ -40,7 +40,7 @@ allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/user_service"]
-# Schema provisioning is an explicit image-local owner bundle.
+# Keep standalone migrations out of future wheels.
 exclude = ["src/user_service/migrations/**", "src/user_service/migrate.py"]
 
 [tool.hatch.build.targets.sdist]

@@ -201,3 +201,9 @@ calls the Python installers directly while that path moves to Plane.
 Plane migration 0078 provisions wallet command outcomes. User no longer
 ships the wallet schema installer. Existing full workers still use local
 wallet transactions and require the existing table and its retained results.
+
+[Plane migration 0053](https://github.com/hyperme-sh/plane/blob/main/products/hypermesh/src/hypermesh_service/migrations/0053.sql)
+owns the identity baseline and scope tables. User no longer includes the
+standalone baseline command or scope installer. The older schema with
+service-specific event tables remains a test fixture only. This change
+does not move live outbox writes or alter existing databases.
