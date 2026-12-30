@@ -1,17 +1,11 @@
-"""Explicit, atomic reconciliation of the preserved public identity RLS policies.
-
-This is operator tooling, never application startup or a replacement baseline.
-Unknown policy definitions are refused before any ALTER POLICY statement.
-"""
+"""Prepare historical identity policies in disposable PostgreSQL test databases."""
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
-from pathlib import Path
 import uuid
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 TABLES = ('groups', 'roles', 'user_group_memberships', 'users')
 COMMANDS = {'select': 'r', 'insert': 'a', 'update': 'w', 'delete': 'd'}
@@ -73,28 +67,3 @@ def reconcile(connection, *, apply=False):
     return {'schema_version':1, 'status':'reconciled' if apply and changes else 'pending' if changes else 'current',
             'policies':len(before), 'changed':len(changes) if apply else 0,
             'before_sha256':_digest(before), 'after_sha256':_digest(after)}
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--database-url-file', type=Path, required=True)
-    parser.add_argument('--apply', action='store_true', help='Apply the validated repair atomically')
-    parser.add_argument('--receipt', type=Path, required=True)
-    args = parser.parse_args()
-    from controlplane_events.store import normalize_sync_url
-    from user_service.operator_output import open_new_private_output
-
-    database_url = normalize_sync_url(args.database_url_file.read_text().strip())
-    with open_new_private_output(args.receipt) as stream:
-        engine = create_engine(database_url)
-        try:
-            with engine.begin() as db:
-                receipt = reconcile(db, apply=args.apply)
-            json.dump(receipt, stream, sort_keys=True, indent=2)
-            stream.write('\n')
-        finally:
-            engine.dispose()
-
-
-if __name__ == '__main__':
-    main()

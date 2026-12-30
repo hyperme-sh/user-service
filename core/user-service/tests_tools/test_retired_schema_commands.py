@@ -24,3 +24,9 @@ def test_wallet_installer_is_absent():
     from importlib.util import find_spec
 
     assert find_spec("user_service.wallet_command_schema") is None
+
+
+def test_historical_policy_repair_is_absent():
+    from importlib.util import find_spec
+
+    assert find_spec("user_service.reconcile_identity_rls") is None

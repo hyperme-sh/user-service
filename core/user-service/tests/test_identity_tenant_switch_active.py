@@ -20,7 +20,7 @@ def owner_switch_schema(postgres_sync_url, request):
     from controlplane_events.owner_schema import migrate
     if request.param == 'historical-reconciled':
         from controlplane_db.migrations import upgrade
-        from user_service.reconcile_identity_rls import reconcile
+        from historical_identity_policies import reconcile
         name = 'switch_history_' + uuid.uuid4().hex
         admin = create_engine(postgres_sync_url, isolation_level='AUTOCOMMIT')
         with admin.connect() as db:
