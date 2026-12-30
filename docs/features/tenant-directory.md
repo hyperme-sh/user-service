@@ -13,6 +13,17 @@ with an empty items list. User rejects mismatched pages, deleted or
 foreign rows and duplicate IDs. Unavailable or invalid Plane replies
 return 503 without falling back to SQL.
 
-Staged User does not serve this route. Authorization and writes still
+Staged User does not serve this route. Authorization and other writes still
 use the existing database in full User. Keep full deployment off until
 those paths use the same authoritative directory as the list.
+
+## Role assignment and removal
+
+Full User checks live administrator authority before sending either role
+change to [Plane tenant-role](https://github.com/hyperme-sh/plane/pull/232)
+with the separate `PLANE_USER_TENANT_ROLE_TOKEN`. The public PATCH routes
+return 202 with the updated user, 404 for a missing user or role and 409
+for duplicate assignment or a removal that no longer matches. User checks
+the tenant, user, requested role, operation and resulting role. An invalid
+reply returns 503. A write may have committed before a response failed.
+Read the current user list before retrying. There is no local write fallback.

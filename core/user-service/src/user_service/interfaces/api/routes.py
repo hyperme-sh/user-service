@@ -10,7 +10,7 @@ from controlplane_api.event_types import (
 )
 from api.common.portal_controls import GROUP_HOST, GROUP_RENTER, PortalControls, evaluate_portal_controls
 from user_service.outbox import publish_directory_event
-from user_service import group_directory, organization_directory, organization_links
+from user_service import group_directory, organization_directory, organization_links, tenant_directory
 from user_service.membership_changes import change_membership
 from api.infrastructure.persistence.db_session import get_db_session
 from auth_service.schemas import AuthMeResponse
@@ -237,7 +237,6 @@ async def list_users(
         description="Case-insensitive search on email, first name, or last name",
     ),
 ):
-    from user_service import tenant_directory
     from user_service.authority_routes import enabled
 
     if enabled():
@@ -546,22 +545,7 @@ async def assign_user_role(
     session: AsyncSession = Depends(get_db_session),
 ):
     await require_live_role_admin(session, tenant_id, me)
-    urepo = SqlUserRepository(session)
-    rrepo = SqlRoleRepository(session)
-    user = await urepo.get(tenant_id, user_id)
-    if user is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
-    role = await rrepo.get(tenant_id, body.role_id)
-    if role is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Role not found")
-    if user.role_id == body.role_id:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "User already has this role assigned"
-        )
-    updated = await urepo.set_role(tenant_id, user_id, body.role_id)
-    if updated is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
-    return _user_to_response(updated)
+    return await tenant_directory.change_role(tenant_id, user_id, body.role_id, "assign")
 
 
 @router.patch(
@@ -578,18 +562,7 @@ async def remove_user_role(
     session: AsyncSession = Depends(get_db_session),
 ):
     await require_live_role_admin(session, tenant_id, me)
-    urepo = SqlUserRepository(session)
-    user = await urepo.get(tenant_id, user_id)
-    if user is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
-    if user.role_id != body.role_id:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "User does not have this role assigned"
-        )
-    updated = await urepo.set_role(tenant_id, user_id, None)
-    if updated is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
-    return _user_to_response(updated)
+    return await tenant_directory.change_role(tenant_id, user_id, body.role_id, "remove")
 
 
 @router.post(
