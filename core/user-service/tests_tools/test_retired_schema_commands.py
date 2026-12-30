@@ -30,3 +30,42 @@ def test_historical_policy_repair_is_absent():
     from importlib.util import find_spec
 
     assert find_spec("user_service.reconcile_identity_rls") is None
+
+
+def test_tenant_adoption_is_absent():
+    from importlib.util import find_spec
+    from user_service import fixture_topology
+
+    assert find_spec("user_service.adopt_test_tenant") is None
+    assert not hasattr(fixture_topology, "transition")
+
+
+@pytest.mark.parametrize("action", ["apply", "rollback"])
+def test_topology_rejects_writes_before_opening_files(action, tmp_path):
+    missing = str(tmp_path / "missing")
+    result = subprocess.run(
+        [sys.executable, "-m", "user_service.fixture_topology", action,
+         "--previous", missing, "--desired", missing, "--database-url-file", missing],
+        capture_output=True, text=True, check=False, timeout=30,
+    )
+    assert result.returncode == 2
+    assert "invalid choice" in result.stderr and action in result.stderr
+
+
+def test_offline_topology_plan(tmp_path):
+    import json
+    from user_service.fixture_topology import ADDITION, plan
+
+    previous = tmp_path / "previous.json"
+    desired = tmp_path / "desired.json"
+    manifest = dict(schema_version=1, environment="test", generation="test-reset-v1",
+                    tenants=[dict(key="active", id="a"), dict(key="isolation", id="b")])
+    previous.write_text(json.dumps(manifest))
+    manifest["tenants"].append(ADDITION)
+    desired.write_text(json.dumps(manifest))
+    result = subprocess.run(
+        [sys.executable, "-m", "user_service.fixture_topology", "plan",
+         "--previous", str(previous), "--desired", str(desired)],
+        capture_output=True, text=True, check=True, timeout=30,
+    )
+    assert json.loads(result.stdout) == plan(previous.read_bytes(), desired.read_bytes())

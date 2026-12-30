@@ -8,6 +8,7 @@ import uuid
 import pytest
 from sqlalchemy import event, text
 
+import historical_tenant_topology
 from user_service import fixture_topology, visor_desktop_fixture as owner
 
 from user_service.visor_desktop_fixture import GENERATION, ISSUER, RENTER, plan
@@ -188,9 +189,9 @@ def test_desktop_renter_preserves_portal_and_startup_topology(empty_authority_ow
     arguments = plan_inputs(installed, subjects, after, member=member)
     old_bindings = arguments[2]
     bootstrap(engine, data=original, bindings=old_bindings)
-    fixture_topology.transition(engine, original, s3rch, operation_id=str(uuid.uuid4()), source_sha="b" * 40)
+    historical_tenant_topology.transition(engine, original, s3rch, operation_id=str(uuid.uuid4()), source_sha="b" * 40)
     if not portal_first:
-        fixture_topology.transition(engine, s3rch, installed, operation_id=str(uuid.uuid4()), source_sha="b" * 40)
+        historical_tenant_topology.transition(engine, s3rch, installed, operation_id=str(uuid.uuid4()), source_sha="b" * 40)
 
     monkeypatch.setattr(owner, "require_owner", lambda db: None)
     with pytest.raises(ValueError, match="Sealed TEST topology predecessors required"):
@@ -218,7 +219,7 @@ def test_desktop_renter_preserves_portal_and_startup_topology(empty_authority_ow
     if portal_first:
         roster["tenants"].append(startup)
         roster_raw = json.dumps(roster).encode()
-        fixture_topology.transition(engine, portal_roster, roster_raw,
+        historical_tenant_topology.transition(engine, portal_roster, roster_raw,
                                     operation_id=str(uuid.uuid4()), source_sha="b" * 40)
         renter_lineage = (portal_roster,)
     else:
@@ -243,7 +244,7 @@ def test_desktop_renter_preserves_portal_and_startup_topology(empty_authority_ow
             owner.apply(engine, *renter_arguments, topology_predecessors=(portal_roster + b"\n",))
 
     with engine.begin() as db:
-        protected = fixture_topology.protected(db, roster)
+        protected = historical_tenant_topology.protected(db, roster)
     event.listen(engine, "before_cursor_execute", interrupt_before_membership)
     try:
         with pytest.raises(RuntimeError, match="interrupted before membership"):
@@ -251,7 +252,7 @@ def test_desktop_renter_preserves_portal_and_startup_topology(empty_authority_ow
     finally:
         event.remove(engine, "before_cursor_execute", interrupt_before_membership)
     with engine.begin() as db:
-        assert fixture_topology.protected(db, roster) == protected
+        assert historical_tenant_topology.protected(db, roster) == protected
         assert db.execute(text("SELECT manifest_sha256, subjects_sha256 FROM authority_fixture_generation")).one() == (
             fixture_topology.sha(roster_raw), fixture_topology.sha(portal_bindings))
 
@@ -284,7 +285,7 @@ def test_desktop_renter_preserves_portal_and_startup_topology(empty_authority_ow
     assert installed_flags["predecessor_sha256"] == renter["successor_sha256"]
     assert owner.apply(engine, *flags_arguments, **flags_options) == {**installed_flags, "changed": False}
     with engine.begin() as db:
-        fixture_topology.topology(db, roster)
+        historical_tenant_topology.topology(db, roster)
         fixture_topology.scope(db, renter_plan["tenant"])
         assert db.execute(primary_query, {"subject": primary_id}).one() == primary_before
         for user, can_purchase in ((applied["user_id"], False), (renter["user_id"], True),

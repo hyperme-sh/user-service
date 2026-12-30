@@ -6,7 +6,7 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-from user_service import fixture_topology as m
+import historical_tenant_topology as m
 from test_fixture_bootstrap import DATA, MANIFEST, bootstrap
 
 DESIRED=json.dumps({**MANIFEST,"tenants":[*MANIFEST["tenants"],m.ADDITION]}).encode()
