@@ -13,35 +13,16 @@ from operator_ban_store import active_ban
 from user_service import registration_ban_fixture
 from user_service.host_facts import Facts, Member, Query, authenticate
 from user_service.scope_api import legacy_scope_guard
-from user_service.plane_read import NO_STORE, plane_post
+from user_service.plane_host_tenant import tenant_activity
 
 router = APIRouter(prefix='/internal/host-authority',dependencies=[Depends(legacy_scope_guard)])
-
-
-async def tenant_activity(body: Query, request: Request):
-    from user_service.authority_routes import enabled
-
-    if request.headers.getlist("x-tenant-id") != [str(body.tenant_id)]:
-        raise HTTPException(403, "Tenant mismatch", headers=NO_STORE)
-    query = dict(tenant_id=str(body.tenant_id), request_id=str(body.request_id), scoped=enabled())
-    unavailable = "Host tenant status unavailable"
-    data = await plane_post(query, request.headers["authorization"], operation="host-tenant",
-                            token_env_var="PLANE_USER_HOST_TENANT_TOKEN", unavailable=unavailable)
-    if (not isinstance(data, dict) or set(data) != {*query, "active"}
-            or data["scoped"] is not query["scoped"]
-            or data["tenant_id"] != query["tenant_id"] or data["request_id"] != query["request_id"]
-            or (type(data["active"]) is not bool and (query["scoped"] or data["active"] is not None))):
-        raise HTTPException(503, unavailable, headers=NO_STORE)
-    return data["active"]
 
 
 @router.post('',response_model=Facts,dependencies=[Depends(authenticate)])
 async def lookup(body: Query, request: Request, response: Response):
     response.headers['Cache-Control']='no-store'
     if body.operation == "tenant-active":
-        active = await tenant_activity(body, request)
-        return Facts(request_id=body.request_id, tenant_id=body.tenant_id, operation=body.operation,
-                     observed_at=datetime.now(UTC), active=active)
+        return await tenant_activity(body, request)
     if request.headers.get('X-Tenant-ID')!=str(body.tenant_id):
         raise HTTPException(403,'Tenant header must match the identity query')
     result=Facts(request_id=body.request_id,tenant_id=body.tenant_id,operation=body.operation,observed_at=datetime.now(UTC))

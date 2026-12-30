@@ -54,7 +54,8 @@ async def query(s,operation='tenant-active',headers=None,**fields):
     return response
 
 @pytest.mark.parametrize("scoped,active", [(True, True), (True, False), (False, None), (False, True)])
-async def test_tenant_status_without_database(monkeypatch, tmp_path, scoped, active):
+@pytest.mark.parametrize("staged", [False, True], ids=["full", "staged"])
+async def test_tenant_status_without_database(monkeypatch, tmp_path, scoped, active, staged):
     import json
 
     tenant = uuid.uuid4()
@@ -64,8 +65,14 @@ async def test_tenant_status_without_database(monkeypatch, tmp_path, scoped, act
     monkeypatch.setenv("PLANE_USER_HOST_TENANT_TOKEN", "tenant-read")
     monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.invalid")
     monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1" if scoped else "0")
-    app = FastAPI()
-    app.include_router(router, prefix="/api/v1")
+    if staged:
+        from user_service.plane_startup import create_app
+        for name in ("DATABASE_URL", "DATABASE_URL_FILE", "DATABASE_URL_SECRET_FILE"):
+            monkeypatch.delenv(name, raising=False)
+        app = create_app()
+    else:
+        app = FastAPI()
+        app.include_router(router, prefix="/api/v1")
     headers = {"Authorization": "Bearer " + key.read_text(), "X-Tenant-ID": str(tenant)}
     request_id = str(uuid.uuid4())
     expected = dict(tenant_id=str(tenant), request_id=request_id, scoped=scoped)
@@ -88,6 +95,7 @@ async def test_tenant_status_without_database(monkeypatch, tmp_path, scoped, act
         replies.append(httpx.Response(200, json=valid))
         reply = await query(s, request_id=request_id)
         assert reply.status_code == 200 and reply.json()["active"] is active
+        assert reply.json()["member"] is None and reply.json()["banned"] is None
         invalid = [dict(valid, tenant_id=str(uuid.uuid4())), dict(valid, request_id=str(uuid.uuid4())),
                    dict(valid, scoped=not scoped), dict(valid, active=1), expected]
         if scoped:
