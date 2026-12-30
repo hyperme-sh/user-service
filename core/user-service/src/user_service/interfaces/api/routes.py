@@ -237,18 +237,12 @@ async def list_users(
         description="Case-insensitive search on email, first name, or last name",
     ),
 ):
+    from user_service import tenant_directory
     from user_service.authority_routes import enabled
-    if enabled():await require_live_role_admin(session,tenant_id,me)
-    repo = SqlUserRepository(session)
-    users, total = await repo.list_active_paged(
-        tenant_id, offset=offset, limit=limit, q=q
-    )
-    return UserListPage(
-        items=[_user_to_response(u) for u in users],
-        total=total,
-        limit=limit,
-        offset=offset,
-    )
+
+    if enabled():
+        await require_live_role_admin(session, tenant_id, me)
+    return await tenant_directory.list_users(tenant_id, limit, offset, q)
 
 
 @router.patch(

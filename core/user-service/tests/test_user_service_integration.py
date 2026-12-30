@@ -38,6 +38,7 @@ async def test_create_user_publishes_user_created(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("tenant_directory_plane")
 async def test_list_users_only_current_tenant(
     app, http_client, tenant_headers, seed, migrated_sync_url
 ):
@@ -70,6 +71,35 @@ async def test_list_users_only_current_tenant(
     emails = {u["email"] for u in body["items"]}
     assert "a@example.com" in emails
     assert "b@other.com" not in emails
+
+
+@pytest.fixture
+def tenant_directory_plane(monkeypatch, migrated_sync_url):
+    """Expose the test writer's rows through the private Plane response shape."""
+    from user_service import tenant_directory
+
+    engine = create_engine(migrated_sync_url)
+
+    async def read(query, caller, **kwargs):
+        assert kwargs["operation"] == "tenant-users"
+        assert kwargs["token_env_var"] == "PLANE_USER_TENANT_DIRECTORY_TOKEN"
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"), query)
+            rows = db.execute(text("""
+                SELECT id, tenant_id, email, first_name, last_name, gender, is_active,
+                       deleted_at, sociacl_attributes, role_id
+                FROM users WHERE tenant_id=:tenant_id AND deleted_at IS NULL
+                AND (email ILIKE :term OR first_name ILIKE :term OR last_name ILIKE :term)
+                ORDER BY email, id
+            """), dict(query, term="%" + (query["q"] or "").strip() + "%")).mappings().all()
+            start = query["offset"]
+            return dict(query, items=[dict(row) for row in rows[start:start + query["limit"]]], total=len(rows))
+
+    monkeypatch.setattr(tenant_directory, "plane_post", read)
+    try:
+        yield
+    finally:
+        engine.dispose()
 
 
 @pytest.fixture
@@ -225,6 +255,7 @@ async def test_patch_user_sociacl(http_client, tenant_headers, seed):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("tenant_directory_plane")
 async def test_soft_delete_excludes_from_list(http_client, tenant_headers):
     ur = await http_client.post(
         "/api/v1/users",
@@ -439,6 +470,7 @@ async def test_list_organizations_pagination_and_search(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("tenant_directory_plane")
 async def test_list_users_pagination_and_search(http_client, tenant_headers):
     for i in range(3):
         r = await http_client.post(
@@ -480,6 +512,7 @@ async def test_list_users_pagination_and_search(http_client, tenant_headers):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("tenant_directory_plane")
 async def test_assign_and_remove_user_role(http_client, tenant_headers, seed):
     ur = await http_client.post(
         "/api/v1/users",
@@ -917,6 +950,7 @@ async def test_org_admin_links_only_the_idp_org_they_administer(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["assign_role", "remove_role"])
+@pytest.mark.usefixtures("tenant_directory_plane")
 async def test_tenant_member_cannot_manage_own_role(http_client, tenant_headers, seed, app, operation):
     created = await http_client.post("/api/v1/users", headers=tenant_headers, json={
         "email": f"escalation-{operation}@example.com", "first_name": "Tenant", "last_name": "Member",
