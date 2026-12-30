@@ -3,40 +3,24 @@
 User owns the `plane-registration-ban` fixture for [Infra #4261](https://github.com/FyberLabs/infra/issues/4261).
 The fixture uses a dedicated IdP subject, tenant member, organization, and
 single-member host group in the canonical active hyperme.sh TEST tenant.
-The User owner installs an active group ban and its operator audit record in the
-same transaction as those bindings. The fixture has no billing, admin or
-ordinary tenant-session grant. The positive host fixture keeps its shared group
-and existing organization.
+The fixture requires an active group ban and its operator audit record.
+It has no billing, admin or ordinary tenant-session grant. The positive host
+fixture keeps its shared group and existing organization.
 
-The exact identity and IDs are declared in `user_service.registration_ban_fixture`.
-The owner provisioning job supplies an `activation` object with `purpose`,
-`tenant_id`, `manifest_sha256` and `subjects_sha256`, and an `observation`
-object with the canonical TEST provider's `issuer`, `subject`, `email`
-and boolean `enabled` readback. Credentials stay in the existing TEST fixture
-credential store. The declaration contains no credentials.
-
-The qualified User TEST runtime includes
-`python -m user_service.registration_ban_fixture --input DECLARATION --database-url-file OWNER_URL`.
-The owner job uses the existing nonprivileged TEST User schema-owner credential.
-The command and the serving runtime both require
+The full User worker checks the identity and IDs declared in
+`user_service.registration_ban_fixture`. It requires
 `USER_TEST_REGISTRATION_BAN_FIXTURE_ENABLED=1`, canonical scoped authority,
 the canonical TEST issuer, and the installed TEST generation and manifest.
-The command verifies the installed subject inventory digest before writing.
-Successful provisioning returns the tenant, subject, tenant member, organization,
-group and ban IDs. A retry verifies the same binding and original active ban.
-A lifted ban or changed binding prevents setup and requires owner attention.
+A lifted ban or changed binding prevents setup.
 
-After merge, the existing User main build publishes the qualified
-`ghcr.io/hyperme-sh/user-service:latest` image. The owner adopts that
-runtime through the normal TEST convergence before activating credentials and
-installing the fixture. The immutable build revision and digest identify the
-artifact used by the owner job. Keep fixture credentials disabled if reverting
-to a runtime that predates this contract.
+The standalone database provisioning command has been retired. Only the
+PostgreSQL regression tests create this fixture through User. Removing the
+command leaves existing bindings and bans unchanged.
 
 Plane owns the host-organization binding. Its
 [owner schema](https://github.com/hyperme-sh/plane/blob/3b1fc67b44042c1214ff8de9f1af499370081540/products/hypermesh/src/hypermesh_service/migrations/0001.sql#L1-L15)
 stores the organization ID under a uniqueness constraint and validates foreign
-identity references over HTTP. After User provisions the organization, resolve
+identity references over HTTP. Once the organization exists, resolve
 the tenant and subject through Plane's existing authenticated host-organization
 resolver. Require a repeat resolution to return the exact User organization ID.
 This adopts the dedicated binding before the first scheduled attempt.

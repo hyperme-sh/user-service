@@ -220,3 +220,9 @@ Flags run member, or s3r.ch forum host and renter through standalone database
 commands. The [first-login fixture](../first-login-test-fixture.md) is
 also confined to regression tests. This does not change deployed identities
 or grants. Infra still uses the separate Portal Switch fixture.
+
+Standalone GitHub and synthetic broker member provisioning and
+[registration ban provisioning](../test-registration-ban-fixture.md)
+are retired. User retains the full worker's registration checks and the
+TEST owner and person helpers used by Portal Switch. Spanopticon still
+checks the separate bootstrap source and authority schema digests.
