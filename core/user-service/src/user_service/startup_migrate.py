@@ -1,9 +1,7 @@
 """Explicit additive migration for startup mappings in the User owner schema."""
-import argparse
 import hashlib
 from importlib.resources import files
-from pathlib import Path
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from user_service.authority_migrate import install as install_authority
 
 
@@ -34,11 +32,5 @@ def install(engine, *, synthetic=False):
                        {'revision': name, 'digest': wanted[name]})
 
 
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--database-url-file', type=Path, required=True)
-    parser.add_argument('--synthetic', action='store_true')
-    args = parser.parse_args()
-    engine = create_engine(args.database_url_file.read_text().strip())
-    try: install(engine, synthetic=args.synthetic)
-    finally: engine.dispose()
+if __name__ == "__main__":
+    raise SystemExit("User schema commands are retired. Plane owns migrations.")

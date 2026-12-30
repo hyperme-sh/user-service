@@ -51,10 +51,9 @@ exact SHA-256 and a provider inventory with issuer, generation and every configu
 account's actual UUID, email and enabled state. Provider inventory must come from
 the new identity provider; a test-generated inventory is not live acceptance.
 
-Install the separate immutable `0001_owner_schema` bundle under the nonprivileged
-User schema owner, then run `python -m user_service.authority_migrate` with a private
-`--database-url-file`. The additive migration verifies the exact baseline and
-records its own resource digest; replay with different bytes is refused.
+The standalone authority migration command has been retired. Plane owns
+migrations. The legacy Infra bootstrap still verifies the immutable baseline
+and checks the recorded authority schema digest on replay.
 
 Run `python -m user_service.fixture_bootstrap --help` for explicit generation,
 manifest, provider inventory, source SHA, private database URL and receipt paths.

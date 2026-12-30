@@ -2,10 +2,11 @@
 
 The optional internal startup API consumes a private server-side configuration
 file through `STARTUP_IDENTITY_CONFIG_FILE` and requires
-`STARTUP_IDENTITY_ENABLED=1`. Infra #882 owns its schema and isolated fixture.
-No identity values or credentials belong in templates. Apply the explicit
-`python -m user_service.startup_migrate --database-url-file FILE` migration
-using the existing nonprivileged schema owner before enabling the API.
+`STARTUP_IDENTITY_ENABLED=1`. Plane owns migrations.
+No identity values or credentials belong in templates. The startup schema
+must exist before enabling the API. User no longer accepts a database URL
+file to install it.
+
 The existing active tenant and its network assignment must already exist.
 
 POST `/api/v1/internal/startup/reconcile` with a `USER_STARTUP_TOKEN` bearer
