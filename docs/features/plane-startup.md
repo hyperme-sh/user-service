@@ -217,6 +217,6 @@ shared tenant and network scope helper.
 
 The User package no longer provisions the second host, Visor desktop member,
 Flags run member, or s3r.ch forum host and renter through standalone database
-commands. The [first-login lifecycle](../first-login-test-fixture.md) is
+commands. The [first-login fixture](../first-login-test-fixture.md) is
 also confined to regression tests. This does not change deployed identities
 or grants. Infra still uses the separate Portal Switch fixture.
