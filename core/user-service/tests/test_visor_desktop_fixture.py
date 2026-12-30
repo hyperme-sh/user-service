@@ -9,9 +9,10 @@ import pytest
 from sqlalchemy import event, text
 
 import historical_tenant_topology
-from user_service import fixture_topology, visor_desktop_fixture as owner
+from user_service import fixture_topology
+from historical_fixtures import visor_desktop_fixture as owner
 
-from user_service.visor_desktop_fixture import GENERATION, ISSUER, RENTER, plan
+from historical_fixtures.visor_desktop_fixture import GENERATION, ISSUER, RENTER, plan
 
 
 def inputs(member=RENTER):

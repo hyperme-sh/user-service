@@ -2,7 +2,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from user_service.s3rch_forum_host_fixture import (
+from historical_fixtures.s3rch_forum_host_fixture import (
     EMAIL, ISSUER, ORG, ORG_NAME, SUBJECT, TENANT, ensure_organization, validate,
 )
 

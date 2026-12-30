@@ -69,3 +69,17 @@ def test_offline_topology_plan(tmp_path):
         capture_output=True, text=True, check=True, timeout=30,
     )
     assert json.loads(result.stdout) == plan(previous.read_bytes(), desired.read_bytes())
+
+
+@pytest.mark.parametrize("module", [
+    "first_login_fixture",
+    "flags_run_member",
+    "s3rch_forum_host_fixture",
+    "s3rch_forum_renter_fixture",
+    "second_host_fixture",
+    "visor_desktop_fixture",
+])
+def test_retired_fixture_commands_are_absent(module):
+    from importlib.util import find_spec
+
+    assert find_spec(f"user_service.{module}") is None

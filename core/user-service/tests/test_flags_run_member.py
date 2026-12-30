@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from user_service import flags_run_member as member
+from historical_fixtures import flags_run_member as member
 
 ACTIVATION = {"manifest_sha256": "a" * 64, "subjects_sha256": "b" * 64}
 RUN = "123-2-flags-portal-browser"

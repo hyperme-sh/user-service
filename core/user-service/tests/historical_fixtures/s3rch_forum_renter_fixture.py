@@ -1,16 +1,13 @@
 """Install the declared s3r.ch TEST renter in the retained User authority."""
 
-import json
-import os
 import re
-import sys
 from uuid import UUID
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from user_service.fixture_bootstrap import identifier
 from user_service.fixture_topology import scope
-from user_service.s3rch_forum_host_fixture import NETWORK, ORG, TENANT, ensure_organization
+from historical_fixtures.s3rch_forum_host_fixture import NETWORK, ORG, TENANT, ensure_organization
 from user_service.startup_github_fixture import GENERATION, ISSUER, install_person, require_test_owner
 
 ACCOUNT = "s3rch-forum-renter"
@@ -132,22 +129,3 @@ def provision(engine, activation, observation, *, enabled=True):
 def result(state):
     return {"state": state, "tenant": str(TENANT),
             "organization": str(ORG), "user_id": str(SUBJECT), "subject": str(SUBJECT)}
-
-
-def main():
-    payload = json.loads(sys.stdin.buffer.read(4097))
-    if set(payload) != {"activation", "observation"} or os.environ.get("USER_TEST_FORUM_RENTER_ENABLED") != "1":
-        raise ValueError("Explicit TEST renter configuration required")
-    engine = create_engine(os.environ["USER_FIXTURE_DATABASE_URL"])
-    try:
-        print(json.dumps(provision(engine, payload["activation"], payload["observation"],
-                                   enabled=payload["observation"]["enabled"])))
-    finally:
-        engine.dispose()
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    except Exception:
-        raise SystemExit("User-owned TEST forum renter provisioning refused") from None
