@@ -6,11 +6,11 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from test_fixture_bootstrap import bootstrap, DATA, BINDINGS, MANIFEST, ISSUER
-from historical_fixtures.first_login_fixture import fixture
+from historical_fixtures import first_login_fixture as login
 
 
 def invoke(owner, journal, action, manifest=DATA):
-    return fixture(owner, manifest, BINDINGS, journal, action,
+    return login.fixture(owner, manifest, BINDINGS, journal, action,
                    generation=MANIFEST['generation'], issuer=ISSUER)
 
 
@@ -107,15 +107,14 @@ def test_invalid_fixture_refused(empty_authority_owner, tmp_path, change):
 
 
 def test_crash_after_journal_write_rolls_back_and_can_restore(empty_authority_owner, tmp_path, monkeypatch):
-    import historical_fixtures.first_login_fixture as module
     owner = empty_authority_owner
     bootstrap(owner)
     before = profile(owner)
-    original = module.write_new
+    original = login.write_new
     def interrupted(path, value):
         original(path, value)
         raise OSError('simulated interruption after fsync')
-    monkeypatch.setattr(module, 'write_new', interrupted)
+    monkeypatch.setattr(login, 'write_new', interrupted)
     journal = tmp_path / 'original.json'
     with pytest.raises(OSError, match='interruption'):
         invoke(owner, journal, 'prepare')
@@ -160,7 +159,6 @@ def test_undeclared_tenant_cascade_cannot_delete_hidden_membership(empty_authori
 
 
 def test_interrupted_journal_publication_leaves_no_invalid_recovery_record(empty_authority_owner, tmp_path, monkeypatch):
-    import historical_fixtures.first_login_fixture as module
     owner = empty_authority_owner
     bootstrap(owner)
     before = profile(owner)
@@ -168,7 +166,7 @@ def test_interrupted_journal_publication_leaves_no_invalid_recovery_record(empty
     def interrupted(*args, **kwargs):
         raise OSError('simulated interruption before atomic publication')
     with monkeypatch.context() as isolated:
-        isolated.setattr(module.os, 'link', interrupted)
+        isolated.setattr(login.os, 'link', interrupted)
         with pytest.raises(OSError, match='interruption'):
             invoke(owner, journal, 'prepare')
     assert not journal.exists() and list(tmp_path.iterdir()) == []
@@ -209,27 +207,25 @@ async def test_deactivated_tenant_profile_restored_in_place(empty_authority_owne
 
 
 def test_journal_stays_in_the_open_private_directory(tmp_path):
-    from historical_fixtures.first_login_fixture import open_journal_directory, read_private, write_new
 
     directory = tmp_path / 'private'
     directory.mkdir(mode=0o700)
     moved = tmp_path / 'original-directory'
-    with open_journal_directory(directory / 'journal.json') as journal:
+    with login.open_journal_directory(directory / 'journal.json') as journal:
         directory.rename(moved)
         directory.mkdir(mode=0o700)
-        write_new(journal, {'binding': 'owned'})
-        assert read_private(journal) == {'binding': 'owned'}
+        login.write_new(journal, {'binding': 'owned'})
+        assert login.read_private(journal) == {'binding': 'owned'}
 
     assert (moved / 'journal.json').is_file()
     assert not (directory / 'journal.json').exists()
 
 
 def test_existing_journal_is_preserved(tmp_path):
-    from historical_fixtures.first_login_fixture import open_journal_directory, read_private, write_new
 
-    with open_journal_directory(tmp_path / 'journal.json') as journal:
-        write_new(journal, {'binding': 'original'})
+    with login.open_journal_directory(tmp_path / 'journal.json') as journal:
+        login.write_new(journal, {'binding': 'original'})
         with pytest.raises(FileExistsError):
-            write_new(journal, {'binding': 'duplicate'})
-        assert read_private(journal) == {'binding': 'original'}
+            login.write_new(journal, {'binding': 'duplicate'})
+        assert login.read_private(journal) == {'binding': 'original'}
     assert [path.name for path in tmp_path.iterdir()] == ['journal.json']
