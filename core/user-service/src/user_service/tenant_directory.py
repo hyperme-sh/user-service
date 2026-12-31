@@ -70,3 +70,23 @@ async def change_role(tenant_id: UUID, user_id: UUID, role_id: UUID, operation: 
         return user
     except ValueError:
         raise HTTPException(503, unavailable, headers=NO_STORE) from None
+
+
+async def profile(tenant_id: UUID, subject: str) -> UserResponse:
+    query = dict(tenant_id=str(tenant_id), subject=subject)
+    raw = await plane_post(
+        query, None, operation="tenant-profile", token_env_var="PLANE_USER_TENANT_DIRECTORY_TOKEN",
+        unavailable=UNAVAILABLE, max_bytes=1024 * 1024, errors={403: "Current active tenant required"},
+    )
+    try:
+        if (not isinstance(raw, dict) or set(raw) != {*query, "user"}
+                or any(raw[key] != value for key, value in query.items())):
+            raise ValueError()
+        if raw["user"] is None:
+            raise HTTPException(404, "Active tenant profile unavailable", headers=NO_STORE)
+        user = DirectoryUser.model_validate(raw["user"])
+        if user.tenant_id != tenant_id or not user.is_active:
+            raise ValueError()
+        return user
+    except ValueError:
+        raise HTTPException(503, UNAVAILABLE, headers=NO_STORE) from None

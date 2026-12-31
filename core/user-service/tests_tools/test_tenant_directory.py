@@ -85,3 +85,40 @@ async def test_role_change_binding(monkeypatch):
     query["operation"] = "remove"
     replies.append(httpx.Response(200, json=dict(query, user=dict(row, role_id=None))))
     assert (await change_role(tenant, user, role, "remove")).role_id is None
+
+
+@pytest.mark.asyncio
+async def test_profile_binding(monkeypatch):
+    from user_service.tenant_directory import profile
+
+    tenant = uuid4()
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.invalid")
+    monkeypatch.setenv("PLANE_USER_TENANT_DIRECTORY_TOKEN", "directory")
+    query = dict(tenant_id=str(tenant), subject="issuer-subject")
+    row = dict(id=str(uuid4()), tenant_id=str(tenant), first_name="A", last_name="B", email="a@example.org",
+               gender="unknown", deleted_at=None, is_active=True, sociacl_attributes=None, role_id=None)
+    replies = [httpx.Response(200, json=dict(query, user=row))]
+
+    def handle(request):
+        assert request.method == "POST"
+        assert request.url == "https://plane.invalid/api/v1/hypermesh/internal/user/tenant-profile"
+        assert request.headers["Authorization"] == "Bearer directory"
+        assert request.headers["X-Tenant-ID"] == str(tenant)
+        assert json.loads(request.content) == query
+        return replies.pop(0)
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handle), **kw))
+    assert (await profile(tenant, query["subject"])).model_dump(mode="json") == row
+    for change in (dict(subject="other"), dict(tenant_id=str(uuid4())), dict(user=dict(row, is_active=False)),
+                   dict(user=dict(row, tenant_id=str(uuid4()))), dict(user=dict(row, password="private"))):
+        replies.append(httpx.Response(200, json={**query, "user": row, **change}))
+        with pytest.raises(HTTPException) as error:
+            await profile(tenant, query["subject"])
+        assert error.value.status_code == 503
+    for reply, status in [(httpx.Response(200, json=dict(query, user=None)), 404),
+                          (httpx.Response(403), 403), (httpx.Response(404), 503)]:
+        replies.append(reply)
+        with pytest.raises(HTTPException) as error:
+            await profile(tenant, query["subject"])
+        assert error.value.status_code == status
