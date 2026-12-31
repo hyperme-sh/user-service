@@ -137,15 +137,6 @@ async def _active_unbanned_actor(session, tenant, subject):
     return True
 
 
-async def tenant_profile_active(session, tenant, subject):
-    async with scope(session, tenant):
-        return bool(await session.scalar(
-            text("""SELECT EXISTS(SELECT 1 FROM users
-                 WHERE tenant_id=:tenant AND keycloak_sub=:subject AND is_active AND deleted_at IS NULL)"""),
-            {"tenant": tenant, "subject": subject},
-        ))
-
-
 async def tenant_admin(session, tenant, subject):
     if not await actor_active(session, tenant, subject):
         return False

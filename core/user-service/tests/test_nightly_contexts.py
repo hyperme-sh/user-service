@@ -10,7 +10,8 @@ from controlplane_identity.nightly_http import Authority, RunMiddleware
 from test_fixture_bootstrap import bootstrap, MANIFEST
 
 
-async def test_native_contexts_finish_before_owner_completion(empty_authority_owner,monkeypatch):
+async def test_native_contexts_finish_before_owner_completion(empty_authority_owner,monkeypatch,serve_profile):
+    serve_profile(empty_authority_owner)
     from user_service.app import create_app
     bootstrap(empty_authority_owner)
     monkeypatch.setenv('USER_SCOPED_AUTHORITY_REQUIRED','1')
