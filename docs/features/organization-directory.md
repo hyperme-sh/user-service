@@ -8,8 +8,11 @@ Configure `HYPERMESH_PLANE_URL` or `PLANE_SERVICE_URL` and
 failures return 503. Missing detail returns 404.
 
 User retains authorization. The nightly binding requests only the declared
-organization and treats a missing match as an empty page. Non-admin members
-still use the restricted membership query. Keep staged routing unchanged.
+organization and treats a missing match as an empty page. For non-admin members
+and native discovery, Plane restricts results to the verified subject’s active
+memberships via [member-organizations](https://github.com/hyperme-sh/plane/pull/248).
+Without an active profile native discovery returns 403 and scoped listing
+returns an empty page. Keep staged routing unchanged.
 
 Organization creation uses `PLANE_USER_ORG_CREATE_TOKEN`. The existing
 administrator checks and TEST fixture provisioning restriction run before

@@ -1,4 +1,4 @@
-"""Tenant-wide reads. Member-restricted pages stay on the authority path."""
+"""Tenant and member organization reads through Plane."""
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, StrictInt
 
@@ -44,6 +44,25 @@ async def search(tenant_id, limit, offset, q):
         max_bytes=4 * 1024 * 1024,
     )
     return _validated_page(raw, tenant_id, limit, offset, q)
+
+
+async def member_page(tenant_id, subject, *, limit, offset, q=None, require_profile=False):
+    raw = await plane_post(
+        dict(tenant_id=str(tenant_id), subject=subject, limit=limit, offset=offset, q=q), None,
+        operation="member-organizations", token_env_var="PLANE_USER_ORG_DIRECTORY_TOKEN",
+        unavailable=UNAVAILABLE, max_bytes=4 * 1024 * 1024,
+    )
+    if (not isinstance(raw, dict) or raw.get("subject") != subject
+            or type(raw.get("profile_active")) is not bool):
+        raise HTTPException(503, UNAVAILABLE, headers=NO_STORE)
+    fields = {k: v for k, v in raw.items() if k not in ("subject", "profile_active")}
+    page = _validated_page(fields, tenant_id, limit, offset, q)
+    if not raw["profile_active"]:
+        if page.total:
+            raise HTTPException(503, UNAVAILABLE, headers=NO_STORE)
+        if require_profile:
+            raise HTTPException(403, "Current tenant membership required", headers=NO_STORE)
+    return page
 
 
 async def operator_search(tenant_id, session, q):
