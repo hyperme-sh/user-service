@@ -27,3 +27,14 @@ for duplicate assignment or a removal that no longer matches. User checks
 the tenant, user, requested role, operation and resulting role. An invalid
 reply returns 503. A write may have committed before a response failed.
 Read the current user list before retrying. There is no local write fallback.
+
+## Self profile
+
+Full User resolves `GET /api/v1/me/profile` through
+[Plane tenant-profile](https://github.com/hyperme-sh/plane/pull/241)
+with the same directory read credential. User verifies the matched tenant
+and retains scoped identity and ban checks before calling Plane. It passes
+only the tenant and verified subject. An absent active binding returns
+404, a refused tenant returns 403, and an invalid or mismatched response
+returns 503. User never provisions a profile or falls back to local SQL.
+Staged User does not serve this route.
