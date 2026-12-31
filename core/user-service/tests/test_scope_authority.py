@@ -12,10 +12,11 @@ from test_fixture_bootstrap import bootstrap, ISSUER, MANIFEST
 
 
 async def test_production_scope_routes_and_network_context_revocation(
-    empty_authority_owner, monkeypatch
+    empty_authority_owner, monkeypatch, serve_profile
 ):
     from user_service.app import create_app
 
+    serve_profile(empty_authority_owner)
     bootstrap(empty_authority_owner)
     monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
     monkeypatch.setenv("USER_TEST_FIXTURE_GENERATION", MANIFEST["generation"])
@@ -87,6 +88,17 @@ async def test_production_scope_routes_and_network_context_revocation(
                     assert result.json()["tenants"][0]["network_admin"] == (
                         fixture == "network-admin"
                     )
+            from user_service import tenant_directory
+
+            async def unavailable(*args, **kwargs):
+                from fastapi import HTTPException
+                raise HTTPException(503, "Tenant directory unavailable")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(tenant_directory, "plane_post", unavailable)
+                actor = "host-owner"
+                assert (await client.get("/api/v1/authority/contexts")).status_code == 503
+
             actor = "network-admin"
             for network in ("hyperme.sh", "s3r.ch", "tennesseewindage"):
                 result = await client.get("/api/v1/networks/" + network + "/authority")

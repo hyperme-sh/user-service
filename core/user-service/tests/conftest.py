@@ -285,3 +285,26 @@ def organization_plane(monkeypatch, migrated_sync_url, request):
     finally:
         if not owner:
             engine.dispose()
+
+
+@pytest.fixture
+def serve_profile(monkeypatch):
+    from user_service import tenant_directory
+
+    def serve(engine):
+        async def read(query, caller, **kwargs):
+            assert kwargs["operation"] == "tenant-profiles"
+            assert kwargs["token_env_var"] == "PLANE_USER_TENANT_DIRECTORY_TOKEN"
+            active = []
+            with engine.begin() as db:
+                for tenant in query["tenant_ids"]:
+                    db.execute(text("SELECT set_config('app.current_tenant_id', :id, true)"), {"id": tenant})
+                    active.append(db.scalar(text("""
+                        SELECT EXISTS(SELECT 1 FROM users WHERE tenant_id=:tenant AND keycloak_sub=:subject
+                            AND is_active AND deleted_at IS NULL)
+                    """), {"tenant": tenant, "subject": query["subject"]}))
+            return dict(query, active=active)
+
+        monkeypatch.setattr(tenant_directory, "plane_post", read)
+
+    return serve

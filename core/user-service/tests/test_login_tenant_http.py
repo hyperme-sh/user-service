@@ -67,9 +67,10 @@ def login_issuer(login_context, monkeypatch):
 
 
 @pytest.fixture
-async def login_http(authority, login_issuer, monkeypatch):
+async def login_http(authority, login_issuer, monkeypatch, serve_profile):
     from user_service.app import create_app
 
+    serve_profile(authority.sync)
     app = create_app(test_event_sink=[])
     app.state.session_maker = authority.maker
     monkeypatch.setenv("AUTH_IDENTITY_OWNER_TOKEN", "disposable-login-test-service-credential")

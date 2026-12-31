@@ -13,7 +13,7 @@ from sqlalchemy import text
 from auth_service.deps import get_access_token_claims
 from auth_service.schemas import AuthMeResponse
 from user_service.deps import get_current_user
-from user_service import organization_directory
+from user_service import organization_directory, tenant_directory
 from user_service.domain.dtos import OrganizationListPage
 
 from user_service.scope_api import AuthorityBody, service_caller
@@ -23,7 +23,6 @@ from user_service.scoped_authority import (
     organization_member,
     scope,
     tenant_network,
-    tenant_profile_active,
 )
 
 router = APIRouter()
@@ -276,7 +275,7 @@ async def contexts(
                 text("SELECT id,name FROM tenants WHERE is_active ORDER BY id")
             )
         ).all()
-        result = []
+        eligible = []
         for tenant, name in candidates:
             if binding is not None and str(tenant) != binding['scope']['tenant']:
                 continue
@@ -284,11 +283,17 @@ async def contexts(
                 continue
             network = await tenant_network(db, tenant)
             admin = await network_admin(db, network, me.sub)
-            if admin or await tenant_profile_active(db, tenant, me.sub):
-                result.append(
-                    dict(id=tenant, name=name, network_id=network, network_admin=admin)
-                )
-        return {"tenants": result}
+            eligible.append((tenant, name, network, admin))
+
+    # Release the authority transaction before calling Plane.
+    members = await tenant_directory.active_profiles(
+        [tenant for tenant, _, _, admin in eligible if not admin], me.sub,
+    )
+    result = []
+    for tenant, name, network, admin in eligible:
+        if admin or tenant in members:
+            result.append(dict(id=tenant, name=name, network_id=network, network_admin=admin))
+    return {"tenants": result}
 
 
 @router.get(
