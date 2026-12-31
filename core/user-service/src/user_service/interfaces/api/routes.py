@@ -628,11 +628,14 @@ async def list_user_groups(
 ):
     from user_service.authority_routes import enabled
     if enabled():
-        from user_service.scoped_authority import actor_active,tenant_admin
-        actor=await SqlUserRepository(session).get_by_keycloak_sub(tenant_id,me.sub)
-        own=actor is not None and actor.is_active and actor.id==user_id
-        if not await actor_active(session,tenant_id,me.sub) or not (own or await tenant_admin(session,tenant_id,me.sub)):
-            raise HTTPException(403,'Directory access is outside current scope')
+        from user_service.scoped_authority import actor_active, tenant_admin
+
+        denied = "Directory access is outside current scope"
+        if not await actor_active(session, tenant_id, me.sub):
+            raise HTTPException(403, denied)
+        actor = await tenant_directory.find_profile(tenant_id, me.sub)
+        if (actor is None or actor.id != user_id) and not await tenant_admin(session, tenant_id, me.sub):
+            raise HTTPException(403, denied)
     return await group_directory.user_groups(tenant_id, user_id)
 
 

@@ -12,6 +12,12 @@ write token grants directory access. A missing target returns 404. Plane
 errors, inconsistent pages or replies over 8 MiB return 503 without SQL
 fallback. The existing public page model limits a user to 500 returned groups.
 
+For scoped user assignments, User checks current identity and bans before
+looking up the verified subject through [Plane tenant-profile](https://github.com/hyperme-sh/plane/pull/241)
+with `PLANE_USER_TENANT_DIRECTORY_TOKEN`. Only a matching active tenant
+profile grants self-access. A different or absent profile requires current
+tenant administrator authority. A failed profile read stops the request.
+
 Staged mode does not expose these routes. Keep full rollout off until Plane
 has the authoritative directory. Account lookup, operator edits, legacy portal
 controls and enrollment still use local storage.
