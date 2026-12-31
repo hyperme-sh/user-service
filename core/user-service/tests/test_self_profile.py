@@ -17,13 +17,30 @@ def claims(app):
 
 
 @pytest.fixture(autouse=True)
-def profile_plane(serve_profile, migrated_sync_url, request):
-    from sqlalchemy import create_engine
+def profile_plane(monkeypatch, migrated_sync_url, request):
+    from fastapi import HTTPException
+    from sqlalchemy import create_engine, text
+    from user_service import tenant_directory
 
     scoped = "empty_authority_owner" in request.fixturenames
     engine = request.getfixturevalue("empty_authority_owner") if scoped else create_engine(migrated_sync_url)
 
-    serve_profile(engine)
+    async def read(query, caller, **kwargs):
+        assert kwargs["operation"] == "tenant-profile"
+        assert kwargs["token_env_var"] == "PLANE_USER_TENANT_DIRECTORY_TOKEN"
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"), query)
+            if not db.scalar(text("SELECT is_active FROM tenants WHERE id=:tenant_id"), query):
+                raise HTTPException(403, kwargs["errors"][403])
+            row = db.execute(text("""
+                SELECT id, tenant_id, email, first_name, last_name, gender, role_id,
+                       sociacl_attributes, is_active, deleted_at
+                FROM users WHERE tenant_id=:tenant_id AND keycloak_sub=:subject
+                  AND is_active AND deleted_at IS NULL
+            """), query).mappings().one_or_none()
+            return dict(query, user=dict(row) if row else None)
+
+    monkeypatch.setattr(tenant_directory, "plane_post", read)
     try:
         yield
     finally:

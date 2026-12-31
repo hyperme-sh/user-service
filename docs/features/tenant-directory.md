@@ -44,6 +44,8 @@ Staged User does not serve this route.
 Full User checks the nightly scope, actor status and network grants before
 looking up profiles for `GET /api/v1/authority/contexts`. A network grant
 admits its tenant directly. For other eligible tenants User asks Plane for
-the verified subject’s active profile after releasing the database connection.
+active profile flags in one [tenant-profiles](https://github.com/hyperme-sh/plane/pull/252)
+request after releasing the database connection. More than 128 candidate
+profiles returns 503 before sending the request.
 A missing profile omits that tenant. A directory outage returns 503 instead
 of a partial list. The response contains only tenant and network metadata.

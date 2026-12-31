@@ -289,24 +289,21 @@ def organization_plane(monkeypatch, migrated_sync_url, request):
 
 @pytest.fixture
 def serve_profile(monkeypatch):
-    from fastapi import HTTPException
     from user_service import tenant_directory
 
     def serve(engine):
         async def read(query, caller, **kwargs):
-            assert kwargs["operation"] == "tenant-profile"
+            assert kwargs["operation"] == "tenant-profiles"
             assert kwargs["token_env_var"] == "PLANE_USER_TENANT_DIRECTORY_TOKEN"
+            active = []
             with engine.begin() as db:
-                db.execute(text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"), query)
-                if not db.scalar(text("SELECT is_active FROM tenants WHERE id=:tenant_id"), query):
-                    raise HTTPException(403, kwargs["errors"][403])
-                row = db.execute(text("""
-                    SELECT id, tenant_id, email, first_name, last_name, gender, role_id,
-                           sociacl_attributes, is_active, deleted_at
-                    FROM users WHERE tenant_id=:tenant_id AND keycloak_sub=:subject
-                      AND is_active AND deleted_at IS NULL
-                """), query).mappings().one_or_none()
-                return dict(query, user=dict(row) if row else None)
+                for tenant in query["tenant_ids"]:
+                    db.execute(text("SELECT set_config('app.current_tenant_id', :id, true)"), {"id": tenant})
+                    active.append(db.scalar(text("""
+                        SELECT EXISTS(SELECT 1 FROM users WHERE tenant_id=:tenant AND keycloak_sub=:subject
+                            AND is_active AND deleted_at IS NULL)
+                    """), {"tenant": tenant, "subject": query["subject"]}))
+            return dict(query, active=active)
 
         monkeypatch.setattr(tenant_directory, "plane_post", read)
 

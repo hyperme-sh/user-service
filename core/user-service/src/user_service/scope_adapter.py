@@ -286,9 +286,12 @@ async def contexts(
             eligible.append((tenant, name, network, admin))
 
     # Release the authority transaction before calling Plane.
+    members = await tenant_directory.active_profiles(
+        [tenant for tenant, _, _, admin in eligible if not admin], me.sub,
+    )
     result = []
     for tenant, name, network, admin in eligible:
-        if admin or await tenant_directory.find_profile(tenant, me.sub) is not None:
+        if admin or tenant in members:
             result.append(dict(id=tenant, name=name, network_id=network, network_admin=admin))
     return {"tenants": result}
 

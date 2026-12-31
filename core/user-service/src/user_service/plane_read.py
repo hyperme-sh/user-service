@@ -53,8 +53,11 @@ async def plane_post(query, caller, *, operation, token_env_var, unavailable, er
         url = plane_url(operation, token_env_var, test_registration)
         if caller == "Bearer " + token:
             raise ValueError()
-        headers = {"Authorization": "Bearer " + token, "X-Tenant-ID": query["tenant_id"],
-                   "Accept-Encoding": "identity"}
+        headers = {"Authorization": "Bearer " + token, "Accept-Encoding": "identity"}
+        if operation == "tenant-profiles":
+            headers["X-Tenant-IDs"] = ",".join(query["tenant_ids"])
+        else:
+            headers["X-Tenant-ID"] = query["tenant_id"]
         if operator_session is not None:
             allowed = {
                 "operator/model-preference/clear": "PLANE_USER_OPERATOR_EDIT_TOKEN",
