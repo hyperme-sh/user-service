@@ -13,12 +13,12 @@ from sqlalchemy import text
 from auth_service.deps import get_access_token_claims
 from auth_service.schemas import AuthMeResponse
 from user_service.deps import get_current_user
-from user_service.domain.dtos import OrganizationListPage, OrganizationResponse
+from user_service import organization_directory
+from user_service.domain.dtos import OrganizationListPage
 
 from user_service.scope_api import AuthorityBody, service_caller
 from user_service.scoped_authority import (
     actor_active,
-    member_organization_page,
     network_admin,
     organization_member,
     scope,
@@ -316,11 +316,9 @@ async def discover_organizations(
     if os.environ.get("USER_SCOPED_AUTHORITY_REQUIRED") != "1":
         raise HTTPException(503, "Canonical authority is not active")
     async with request.app.state.session_maker() as db, db.begin():
-        if not await actor_active(db, tenant_id, subject) or not await tenant_profile_active(db, tenant_id, subject):
+        if not await actor_active(db, tenant_id, subject):
             raise HTTPException(403, "Current tenant membership required")
-        rows, total = await member_organization_page(db, tenant_id, subject, limit=limit, offset=offset)
     response.headers["Cache-Control"] = "no-store"
-    return OrganizationListPage(
-        items=[OrganizationResponse.model_validate(dict(row)) for row in rows],
-        total=total, limit=limit, offset=offset,
+    return await organization_directory.member_page(
+        tenant_id, subject, limit=limit, offset=offset, require_profile=True,
     )

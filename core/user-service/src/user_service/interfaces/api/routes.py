@@ -503,13 +503,12 @@ async def list_organizations(
                                     total=int(matches), limit=limit, offset=offset)
     from user_service.authority_routes import enabled
     if enabled():
-        from user_service.scoped_authority import actor_active, member_organization_page, tenant_admin
+        from user_service.scoped_authority import actor_active, tenant_admin
         if not await actor_active(session,tenant_id,me.sub):raise HTTPException(403,'Identity or tenant is inactive or unavailable')
         if not await tenant_admin(session,tenant_id,me.sub):
-            rows, total = await member_organization_page(
-                session, tenant_id, me.sub, limit=limit, offset=offset, q=q,
+            return await organization_directory.member_page(
+                tenant_id, me.sub, limit=limit, offset=offset, q=q,
             )
-            return OrganizationListPage(items=[OrganizationResponse.model_validate(dict(row)) for row in rows],total=total,limit=limit,offset=offset)
     return await organization_directory.search(tenant_id, limit, offset, q)
 
 

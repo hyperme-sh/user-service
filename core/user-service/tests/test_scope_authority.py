@@ -112,7 +112,7 @@ async def test_production_scope_routes_and_network_context_revocation(
         await engine.dispose()
 
 
-async def test_native_organization_discovery_checks_current_membership(empty_authority_owner, monkeypatch):
+async def test_native_organization_discovery_checks_current_membership(empty_authority_owner, monkeypatch, organization_plane):
     from user_service.app import create_app
 
     bootstrap(empty_authority_owner)

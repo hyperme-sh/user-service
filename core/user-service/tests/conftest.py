@@ -241,11 +241,26 @@ def organization_plane(monkeypatch, migrated_sync_url, request):
                 if row is None:
                     raise HTTPException(404, kwargs["errors"][404])
                 return dict(row)
-            assert kwargs["operation"] == "organization-search"
-            rows = db.execute(text("""
-                SELECT id, tenant_id, legal_name FROM organizations
-                WHERE tenant_id=:tenant_id AND legal_name ILIKE :term ORDER BY legal_name, id
-            """), dict(query, term="%" + (query["q"] or "").strip() + "%")).mappings().all()
+            if kwargs["operation"] == "member-organizations":
+                member = db.scalar(text("""
+                    SELECT id FROM users WHERE tenant_id=:tenant_id AND keycloak_sub=:subject
+                      AND is_active AND deleted_at IS NULL
+                """), query)
+                if member is None:
+                    return dict(query, profile_active=False, total=0, items=[])
+                query = dict(query, profile_active=True)
+                rows = db.execute(text("""
+                    SELECT o.id,o.tenant_id,o.legal_name FROM organizations o
+                    JOIN organization_memberships m ON m.organization_id=o.id AND m.tenant_id=o.tenant_id
+                    WHERE o.tenant_id=:tenant_id AND m.enabled AND m.user_id=:member
+                      AND lower(o.legal_name) LIKE lower(:term) ORDER BY o.legal_name,o.id
+                """), dict(query, member=member, term="%" + (query["q"] or "") + "%")).mappings().all()
+            else:
+                assert kwargs["operation"] == "organization-search"
+                rows = db.execute(text("""
+                    SELECT id, tenant_id, legal_name FROM organizations
+                    WHERE tenant_id=:tenant_id AND legal_name ILIKE :term ORDER BY legal_name, id
+                """), dict(query, term="%" + (query["q"] or "").strip() + "%")).mappings().all()
             start = query["offset"]
             items = [dict(row) for row in rows[start:start + query["limit"]]]
             return dict(query, items=items, total=len(rows))
