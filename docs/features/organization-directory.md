@@ -24,3 +24,9 @@ linking. Link and unlink use `PLANE_USER_IDP_WRITE_TOKEN`. Sign-in matching
 and listing use `PLANE_USER_IDP_READ_TOKEN`. User rejects replies for another
 tenant, organization or provider key. A duplicate link returns 409 and
 a missing match returns 404. Storage failures return 503 without a SQL retry.
+
+For scoped organization reads, administration and lease purchases, User
+checks local authority first. Plane must then confirm the organization
+belongs to the tenant. A missing organization denies the grant and a
+directory failure returns 503. A network administrator still needs explicit
+purchase permission. Detail reads reuse the verified row.

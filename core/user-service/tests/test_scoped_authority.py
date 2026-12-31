@@ -15,7 +15,7 @@ from user_service.scoped_authority import allowed, scope
 
 
 @pytest.fixture
-async def authority(migrated_sync_url):
+async def authority(migrated_sync_url, serve_organizations):
     name = "authority_" + uuid.uuid4().hex
     password = uuid.uuid4().hex
     root = create_engine(migrated_sync_url)
@@ -156,6 +156,7 @@ async def authority(migrated_sync_url):
                         text("UPDATE users SET role_id=:role WHERE id=:user"),
                         {"role": rid, "user": uid},
                     )
+    serve_organizations(sync)
     s.maker, s.engine, s.sync = maker, engine, sync
     try:
         yield s
@@ -965,3 +966,28 @@ async def test_startup_adopts_existing_person_with_active_platform_identity(star
         await db.execute(text('UPDATE users SET is_active=false WHERE id=:id'),{'id':platform})
     assert await scope_check(body,request,Response(),caller='AUTH') is None
     async with s.maker() as db,db.begin():assert await startup_scope_identity(db,s.tenant,subject) is None
+
+
+async def test_organization_grants_require_current_plane_row(authority, monkeypatch):
+    from fastapi import HTTPException
+    from unittest.mock import AsyncMock
+    from user_service import organization_directory
+    from user_service.scoped_authority import readable_organization
+
+    s = authority
+    lookup = AsyncMock(side_effect=HTTPException(404, "Organization not found"))
+    monkeypatch.setattr(organization_directory, "detail", lookup)
+    target = dict(tenant=s.tenant, organization=s.org)
+    assert not await check(s, "network-admin", "lease.purchase", **target)
+    lookup.assert_not_awaited()
+    assert not await check(s, "network-admin", "organization.admin", **target)
+    lookup.assert_awaited_once_with(s.tenant, s.org)
+    assert not await check(s, "payer", "lease.purchase", **target)
+    lookup.side_effect = HTTPException(503, "Organization directory unavailable")
+    with pytest.raises(HTTPException) as error:
+        await check(s, "payer", "organization.read", **target)
+    assert error.value.status_code == 503
+    lookup.reset_mock(side_effect=True)
+    async with s.maker() as db, db.begin():
+        assert await readable_organization(db, s.tenant, s.org, "payer") is lookup.return_value
+    lookup.assert_awaited_once_with(s.tenant, s.org)

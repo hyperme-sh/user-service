@@ -489,15 +489,9 @@ async def list_organizations(
         require_run(me.sub == binding['scope']['subject'] and str(tenant_id) == binding['scope']['tenant']
                     and bool(binding['scope']['organization']))
         # Resolve the single declared organization through normal current membership.
-        from user_service.scoped_authority import require as require_authority
+        from user_service.scoped_authority import readable_organization
         organization = uuid.UUID(binding['scope']['organization'])
-        await require_authority(session, subject=me.sub, action='organization.read', tenant=tenant_id, organization=organization)
-        try:
-            row = await organization_directory.detail(tenant_id, organization)
-        except HTTPException as exc:
-            if exc.status_code != 404:
-                raise
-            row = None
+        row = await readable_organization(session, tenant_id, organization, me.sub)
         matches = row is not None and (not q or q.lower() in row.legal_name.lower())
         return OrganizationListPage(items=[OrganizationResponse.model_validate(row)] if matches and offset == 0 else [],
                                     total=int(matches), limit=limit, offset=offset)
@@ -525,8 +519,11 @@ async def get_organization(
 ):
     from user_service.authority_routes import enabled
     if enabled():
-        from user_service.scoped_authority import require
-        await require(session,subject=me.sub,action='organization.read',tenant=tenant_id,organization=organization_id)
+        from user_service.scoped_authority import readable_organization
+        row = await readable_organization(session, tenant_id, organization_id, me.sub)
+        if row is None:
+            raise HTTPException(403, "Authority is outside the current scope")
+        return row
     return await organization_directory.detail(tenant_id, organization_id)
 
 
