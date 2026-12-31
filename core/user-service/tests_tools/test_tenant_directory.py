@@ -47,3 +47,41 @@ async def test_tenant_users(monkeypatch):
     with pytest.raises(HTTPException) as error:
         await list_users(tenant, 0, 1, "Name")
     assert error.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_role_change_binding(monkeypatch):
+    from user_service.tenant_directory import change_role
+
+    tenant, user, role = uuid4(), uuid4(), uuid4()
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.invalid")
+    monkeypatch.setenv("PLANE_USER_TENANT_ROLE_TOKEN", "role-write")
+    query = dict(tenant_id=str(tenant), user_id=str(user), role_id=str(role), operation="assign")
+    row = dict(id=str(user), tenant_id=str(tenant), first_name="A", last_name="B", email="a@example.org",
+               gender="unknown", deleted_at=None, is_active=True, sociacl_attributes=None, role_id=str(role))
+    replies = [httpx.Response(200, json=dict(query, user=row))]
+
+    def handle(request):
+        assert request.url == "https://plane.invalid/api/v1/hypermesh/internal/user/tenant-role"
+        assert request.headers["Authorization"] == "Bearer role-write"
+        assert request.headers["X-Tenant-ID"] == str(tenant)
+        assert json.loads(request.content) == query
+        return replies.pop(0)
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handle), **kw))
+    assert (await change_role(tenant, user, role, "assign")).role_id == role
+    for change in (dict(operation="remove"), dict(role_id=str(uuid4())), dict(user=dict(row, role_id=None)),
+                   dict(user=dict(row, id=str(uuid4()))), dict(user=dict(row, tenant_id=str(uuid4())))):
+        replies.append(httpx.Response(200, json={**query, "user": row, **change}))
+        with pytest.raises(HTTPException) as error:
+            await change_role(tenant, user, role, "assign")
+        assert error.value.status_code == 503
+    for status, expected in ((404, 404), (424, 404), (409, 409), (403, 503)):
+        replies.append(httpx.Response(status))
+        with pytest.raises(HTTPException) as error:
+            await change_role(tenant, user, role, "assign")
+        assert error.value.status_code == expected
+    query["operation"] = "remove"
+    replies.append(httpx.Response(200, json=dict(query, user=dict(row, role_id=None))))
+    assert (await change_role(tenant, user, role, "remove")).role_id is None

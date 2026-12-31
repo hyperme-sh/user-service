@@ -80,7 +80,32 @@ def tenant_directory_plane(monkeypatch, migrated_sync_url):
 
     engine = create_engine(migrated_sync_url)
 
+    def change_role(db, query, errors):
+        from fastapi import HTTPException
+
+        row = db.execute(text("""
+            SELECT role_id FROM users WHERE tenant_id=:tenant_id AND id=:user_id AND deleted_at IS NULL
+        """), query).one_or_none()
+        if row is None:
+            raise HTTPException(404, errors[404])
+        assign = query["operation"] == "assign"
+        if assign and not db.scalar(text("SELECT id FROM roles WHERE tenant_id=:tenant_id AND id=:role_id"), query):
+            raise HTTPException(424, errors[424])
+        if (str(row.role_id) == query["role_id"]) == assign:
+            raise HTTPException(409, errors[409])
+        user = db.execute(text("""
+            UPDATE users SET role_id=:target WHERE tenant_id=:tenant_id AND id=:user_id
+            RETURNING id, tenant_id, email, first_name, last_name, gender, is_active,
+                      deleted_at, sociacl_attributes, role_id
+        """), dict(query, target=query["role_id"] if assign else None)).mappings().one()
+        return dict(query, user=dict(user))
+
     async def read(query, caller, **kwargs):
+        if kwargs["operation"] == "tenant-role":
+            assert kwargs["token_env_var"] == "PLANE_USER_TENANT_ROLE_TOKEN"
+            with engine.begin() as db:
+                db.execute(text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"), query)
+                return change_role(db, query, kwargs["errors"])
         assert kwargs["operation"] == "tenant-users"
         assert kwargs["token_env_var"] == "PLANE_USER_TENANT_DIRECTORY_TOKEN"
         with engine.begin() as db:

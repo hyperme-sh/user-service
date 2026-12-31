@@ -42,3 +42,31 @@ async def list_users(tenant_id: UUID, limit: int, offset: int, q: str | None) ->
         return UserListPage(items=page.items, total=page.total, limit=limit, offset=offset)
     except ValueError:
         raise HTTPException(503, UNAVAILABLE, headers=NO_STORE) from None
+
+
+async def change_role(tenant_id: UUID, user_id: UUID, role_id: UUID, operation: str) -> UserResponse:
+    query = dict(tenant_id=str(tenant_id), user_id=str(user_id), role_id=str(role_id), operation=operation)
+    conflict = ("User already has this role assigned" if operation == "assign"
+                else "User does not have this role assigned")
+    unavailable = "Tenant role change unavailable"
+    try:
+        raw = await plane_post(
+            query, None, operation="tenant-role", token_env_var="PLANE_USER_TENANT_ROLE_TOKEN",
+            unavailable=unavailable, max_bytes=1024 * 1024,
+            errors={404: "User not found", 409: conflict, 424: "Role not found"},
+        )
+    except HTTPException as exc:
+        if exc.status_code == 424:
+            raise HTTPException(404, "Role not found", headers=NO_STORE) from None
+        raise
+    try:
+        if (not isinstance(raw, dict) or set(raw) != {*query, "user"}
+                or any(raw[key] != value for key, value in query.items())):
+            raise ValueError()
+        user = DirectoryUser.model_validate(raw["user"])
+        if (user.tenant_id != tenant_id or user.id != user_id
+                or user.role_id != (role_id if operation == "assign" else None)):
+            raise ValueError()
+        return user
+    except ValueError:
+        raise HTTPException(503, unavailable, headers=NO_STORE) from None
