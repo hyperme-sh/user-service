@@ -72,9 +72,10 @@ async def test_member_page_scope_and_profile(monkeypatch):
         )
 
     assert (await read()).total == 1
-    for reply in (dict(valid, subject="other"), dict(valid, profile_active=1),
+    for invalid in (dict(valid, subject="other"), dict(valid, profile_active=1),
                   dict(valid, profile_active=False), dict(valid, q="Acme"),
                   dict(valid, items=[dict(row, tenant_id=str(uuid4()))])):
+        reply = invalid
         with pytest.raises(HTTPException) as exc:
             await read()
         assert exc.value.status_code == 503
