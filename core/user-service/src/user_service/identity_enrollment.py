@@ -556,9 +556,8 @@ async def configured_enrollment(session,user,tenant_id,requested):
         if (member is None or member.keycloak_sub!=user.sub or not member.is_active
                 or member.deleted_at is not None or await active_ban(session,tenant_id,'user',member.id)):
             raise EnrollmentError('Configured active tenant membership required')
-        can_purchase=bool(await session.scalar(text("""SELECT EXISTS(SELECT 1 FROM organization_memberships
-            WHERE tenant_id=:tenant AND user_id=:user AND enabled AND can_purchase_leases)"""),
-            {'tenant':tenant_id,'user':member.id}))
+    from user_service import organization_memberships
+    can_purchase = bool(await organization_memberships.purchases(tenant_id, user.sub))
     host=await authorize_host_organization(user.sub,tenant_id,session)
     available={HELD_RENTER} if can_purchase else set()
     if host:available.add(HELD_HOST)

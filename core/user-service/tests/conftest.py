@@ -197,7 +197,7 @@ def closure_sync_url(migrated_sync_url):
 
 
 @pytest.fixture
-def empty_authority_owner(migrated_sync_url):
+def empty_authority_owner(migrated_sync_url, monkeypatch):
     """A disposable nonprivileged User namespace, never the shared TEST database."""
     from importlib.resources import files
     from sqlalchemy.engine import make_url
@@ -212,6 +212,7 @@ def empty_authority_owner(migrated_sync_url):
     engine=create_engine(make_url(migrated_sync_url).set(username=name,password=password))
     migrate(engine,revision='0001_owner_schema',ddl=Path(__file__).parent.joinpath('fixtures/owner-schema.sql').read_text())
     install(engine)
+    _serve_memberships(monkeypatch, engine)
     try:yield engine
     finally:
         engine.dispose()
@@ -240,6 +241,7 @@ def serve_organizations(monkeypatch):
 
 
 def _serve_organizations(monkeypatch, engine):
+    _serve_memberships(monkeypatch, engine)
     from fastapi import HTTPException
     from user_service import organization_directory
 
@@ -317,3 +319,55 @@ def serve_profile(monkeypatch):
         monkeypatch.setattr(tenant_directory, "plane_post", read)
 
     return serve
+
+
+def _serve_memberships(monkeypatch, engine):
+    """Project disposable fixture grants through the Plane client contract."""
+    from user_service import organization_memberships as api
+
+    async def post(query, caller, *, operation, token_env_var, **kwargs):
+        params = dict(query)
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"), params)
+            if operation == "organization-membership/change":
+                assert token_env_var == api.WRITE
+                enabled = params["operation"] == "set"
+                if enabled:
+                    db.execute(text("""
+                        INSERT INTO organization_memberships
+                            (tenant_id,organization_id,user_id,role,can_purchase_leases,enabled)
+                        VALUES (:tenant_id,:organization_id,:user_id,:role,:can_purchase_leases,true)
+                        ON CONFLICT (tenant_id,organization_id,user_id) DO UPDATE SET
+                            role=excluded.role,can_purchase_leases=excluded.can_purchase_leases,enabled=true
+                    """), params)
+                else:
+                    db.execute(text("""
+                        UPDATE organization_memberships SET enabled=false WHERE tenant_id=:tenant_id
+                            AND user_id=:user_id AND organization_id=:organization_id
+                    """), params)
+                return dict(query, enabled=enabled)
+            assert token_env_var == api.READ
+            if operation == "organization-members":
+                rows = db.execute(text("""
+                    SELECT user_id, role, can_purchase_leases, enabled FROM organization_memberships
+                    WHERE tenant_id=:tenant_id AND organization_id=:organization_id ORDER BY user_id
+                """), params).mappings()
+                return dict(query, items=[dict(row) for row in rows])
+            assert operation == "organization-member"
+            rows = db.execute(text("""
+                SELECT m.organization_id,m.user_id,m.role,m.can_purchase_leases
+                FROM organization_memberships m JOIN users u ON u.id=m.user_id AND u.tenant_id=m.tenant_id
+                WHERE m.tenant_id=:tenant_id AND m.enabled AND u.keycloak_sub=:subject
+                  AND u.is_active AND u.deleted_at IS NULL
+                  AND (CAST(:organization_id AS uuid) IS NULL OR m.organization_id=:organization_id)
+                ORDER BY m.organization_id
+            """), params).mappings().all()
+            if query.get("purchase_only"):
+                ids = [str(row["organization_id"]) for row in rows if row["can_purchase_leases"]]
+                return dict(query, organizations=ids[:2])
+            member = dict(rows[0]) if rows else None
+            if member:
+                del member["organization_id"]
+            return dict(query, member=member)
+
+    monkeypatch.setattr(api, "plane_post", post)

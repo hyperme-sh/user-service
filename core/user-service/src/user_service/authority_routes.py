@@ -9,14 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.infrastructure.persistence.db_session import get_db_session
 from auth_service.schemas import AuthMeResponse
 from auth_service.deps import get_access_token_claims
+from user_service import organization_memberships
 from user_service.scope_api import scoped_authority_enabled
 from user_service.deps import get_current_user, require_matched_tenant
 from user_service.scoped_authority import (
     allowed,
     require,
     scope,
-    identity_active,
-    tenant_admin,
 )
 
 
@@ -189,54 +188,7 @@ async def put_member(
     if body.user_id != user_id:
         raise HTTPException(422, "Member path differs from body")
     await org_admin(session, tenant, organization_id, me)
-    async with scope(session, tenant):
-        # Membership administration cannot revive a disabled/deleted tenant identity.
-        exists = await session.scalar(
-            text(
-                "SELECT EXISTS(SELECT 1 FROM users WHERE id=:id AND tenant_id=:tenant AND is_active AND deleted_at IS NULL)"
-            ),
-            {"id": user_id, "tenant": tenant},
-        )
-        if not exists:
-            raise HTTPException(404, "Active tenant identity unavailable")
-        subject = await session.scalar(
-            text("SELECT keycloak_sub FROM users WHERE id=:id AND tenant_id=:tenant"),
-            {"id": user_id, "tenant": tenant},
-        )
-        if not await identity_active(session, subject):
-            raise HTTPException(404, "Active identity unavailable")
-        memberships = set(
-            (
-                await session.execute(
-                    text(
-                        "SELECT organization_id FROM organization_memberships WHERE tenant_id=:tenant AND user_id=:user AND enabled"
-                    ),
-                    {"tenant": tenant, "user": user_id},
-                )
-            ).scalars()
-        )
-        if (
-            memberships
-            and organization_id not in memberships
-            and not await tenant_admin(session, tenant, me.sub)
-        ):
-            raise HTTPException(
-                403, "Another org identity requires a separate authorized invitation"
-            )
-        await session.execute(
-            text(
-                """INSERT INTO organization_memberships(tenant_id,organization_id,user_id,role,can_purchase_leases,enabled)
-            VALUES(:tenant,:org,:user,:role,:pays,true) ON CONFLICT(tenant_id,organization_id,user_id)
-            DO UPDATE SET role=excluded.role,can_purchase_leases=excluded.can_purchase_leases,enabled=true"""
-            ),
-            {
-                "tenant": tenant,
-                "org": organization_id,
-                "user": user_id,
-                "role": body.role,
-                "pays": body.can_purchase_leases,
-            },
-        )
+    await organization_memberships.change(tenant, organization_id, me.sub, user_id, body)
     return {"organization_id": organization_id, **body.model_dump(), "enabled": True}
 
 
@@ -249,14 +201,7 @@ async def remove_member(
     session: AsyncSession = Depends(get_db_session),
 ):
     await org_admin(session, tenant, organization_id, me)
-    async with scope(session, tenant):
-        # Revoke only this org membership. Other orgs and global identity survive.
-        await session.execute(
-            text(
-                "UPDATE organization_memberships SET enabled=false WHERE tenant_id=:tenant AND organization_id=:org AND user_id=:user"
-            ),
-            {"tenant": tenant, "org": organization_id, "user": user_id},
-        )
+    await organization_memberships.change(tenant, organization_id, me.sub, user_id)
 
 
 @router.get("/organizations/{organization_id}/members")
@@ -267,20 +212,8 @@ async def members(
     session: AsyncSession = Depends(get_db_session),
 ):
     await org_admin(session, tenant, organization_id, me)
-    async with scope(session, tenant):
-        rows = (
-            (
-                await session.execute(
-                    text(
-                        "SELECT user_id,role,can_purchase_leases,enabled FROM organization_memberships WHERE tenant_id=:tenant AND organization_id=:org ORDER BY user_id"
-                    ),
-                    {"tenant": tenant, "org": organization_id},
-                )
-            )
-            .mappings()
-            .all()
-        )
-    return {"organization_id": organization_id, "items": [dict(row) for row in rows]}
+    rows = await organization_memberships.members(tenant, organization_id, me.sub)
+    return {"organization_id": organization_id, "items": rows}
 
 
 @router.post("/organizations/{organization_id}/members", status_code=201)
@@ -328,30 +261,9 @@ async def billing_context(
             ),
             {"subject": me.sub},
         )
-    async with scope(session, body.tenant_id):
-        rows = (
-            (
-                await session.execute(
-                    text(
-                        """SELECT m.organization_id FROM organization_memberships m
-            JOIN users u ON u.id=m.user_id AND u.tenant_id=m.tenant_id
-            JOIN organizations o ON o.id=m.organization_id AND o.tenant_id=m.tenant_id
-            WHERE m.tenant_id=:tenant AND m.enabled AND m.can_purchase_leases
-              AND u.keycloak_sub=:subject AND u.is_active AND u.deleted_at IS NULL
-              AND (CAST(:org AS uuid) IS NULL OR m.organization_id=CAST(:org AS uuid))
-            ORDER BY m.organization_id"""
-                    ),
-                    {
-                        "tenant": body.tenant_id,
-                        "subject": me.sub,
-                        "org": body.organization_id
-                        or getattr(request.state, "selected_organization", None),
-                    },
-                )
-            )
-            .scalars()
-            .all()
-        )
+    rows = await organization_memberships.purchases(
+        body.tenant_id, me.sub, body.organization_id or getattr(request.state, "selected_organization", None)
+    )
     if not rows:
         raise HTTPException(403, "Current organization billing membership required")
     if len(rows) != 1:

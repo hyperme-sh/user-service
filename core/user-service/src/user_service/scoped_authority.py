@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from user_service import organization_directory, registration_ban_fixture
+from user_service import organization_directory, organization_memberships, registration_ban_fixture
 
 
 @asynccontextmanager
@@ -159,27 +159,7 @@ async def tenant_admin(session, tenant, subject):
 async def organization_member(session, tenant, organization, subject):
     if not await actor_active(session, tenant, subject):
         return None
-    async with scope(session, tenant):
-        return (
-            (
-                await session.execute(
-                    text(
-                        """SELECT m.user_id,m.role,m.can_purchase_leases FROM organization_memberships m
-            JOIN users u ON u.id=m.user_id AND u.tenant_id=m.tenant_id
-            JOIN organizations o ON o.id=m.organization_id AND o.tenant_id=m.tenant_id
-            WHERE m.tenant_id=:tenant AND m.organization_id=:organization AND m.enabled
-              AND u.keycloak_sub=:subject AND u.is_active AND u.deleted_at IS NULL"""
-                    ),
-                    {
-                        "tenant": tenant,
-                        "organization": organization,
-                        "subject": subject,
-                    },
-                )
-            )
-            .mappings()
-            .one_or_none()
-        )
+    return await organization_memberships.member(tenant, organization, subject)
 
 
 async def allowed(
@@ -278,10 +258,9 @@ async def host_scope(session, tenant, subject):
                 await session.execute(
                     text(
                         """SELECT h.user_id,h.organization_id
-            FROM authority_host_owners h JOIN organization_memberships m
-            USING(tenant_id,organization_id,user_id)
+            FROM authority_host_owners h
             JOIN users u ON u.id=h.user_id AND u.tenant_id=h.tenant_id
-            WHERE h.tenant_id=:tenant AND m.enabled AND u.is_active
+            WHERE h.tenant_id=:tenant AND u.is_active
               AND u.deleted_at IS NULL AND u.keycloak_sub=:subject"""
                     ),
                     {"tenant": tenant, "subject": subject},
@@ -290,6 +269,10 @@ async def host_scope(session, tenant, subject):
             .mappings()
             .one_or_none()
         )
+    if grant and not is_fixture:
+        current = await organization_memberships.member(tenant, grant["organization_id"], subject)
+        if not current or current["user_id"] != grant["user_id"]:
+            return None
     if is_fixture and not await _registration_ban_setup(session, tenant, grant):
         return None
     return grant
@@ -315,18 +298,4 @@ async def billing_member(session, tenant, subject):
     """A current org billing grant, independent of cached portal groups."""
     if not await actor_active(session, tenant, subject):
         return False
-    from user_service.infrastructure.operator_store import active_ban
-
-    async with scope(session, tenant):
-        user = await session.scalar(
-            text(
-                """SELECT u.id FROM users u
-            WHERE u.tenant_id=:tenant AND u.keycloak_sub=:subject AND u.is_active
-            AND u.deleted_at IS NULL AND EXISTS(SELECT 1 FROM organization_memberships m
-              WHERE m.tenant_id=u.tenant_id AND m.user_id=u.id AND m.enabled AND m.can_purchase_leases)"""
-            ),
-            {"tenant": tenant, "subject": subject},
-        )
-        return (
-            user is not None and await active_ban(session, tenant, "user", user) is None
-        )
+    return bool(await organization_memberships.purchases(tenant, subject))
