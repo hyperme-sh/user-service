@@ -69,6 +69,13 @@ the staged process accepts only the v2 owner in tenant
 `PLANE_SERVICE_URL` to the private HTTPS origin or `http://plane:8000`
 inside TEST Compose.
 
+With that exact TEST issuer, full User mounts the same four startup handlers
+as staged User. Reconciliation and scope use Plane's organization grants.
+A missing Plane credential or unavailable Plane service returns 503. A TEST
+mapping cannot select local reconciliation if the issuer is missing or differs.
+Full User retains its own key authority routes. This change leaves the full
+TEST rollout disabled while other fixture and authority paths still use local data.
+
 Each POST under `/api/v1/internal/startup/` takes the mapping SHA-256 in
 `mapping_sha256`. User checks the document before calling the corresponding
 Plane operation under `/api/v1/hypermesh/internal/user/startup/` with

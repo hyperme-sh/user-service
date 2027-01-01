@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
-from user_service._startup_contract import load, fingerprint
+from user_service._startup_contract import TEST_ISSUER, load, fingerprint
 from user_service.startup_identity import reconcile, bind_broker, prepare_scope, one, StartupConflict
 from user_service.startup_identity import startup_scope_identity, startup_organization_member
 from user_service.scoped_authority import tenant_network
@@ -40,6 +40,8 @@ def authorize(request, *names):
 def configuration(command):
     try:
         config = load(Path(os.environ.get('STARTUP_IDENTITY_CONFIG_FILE','')))
+        if config['owner']['broker']['issuer'] == TEST_ISSUER:
+            raise HTTPException(503, 'TEST startup requires Plane')
         if fingerprint(config) != command.mapping_sha256:
             raise ValueError('Startup configuration mapping differs')
         return config
