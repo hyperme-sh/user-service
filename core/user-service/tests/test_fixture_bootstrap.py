@@ -861,7 +861,7 @@ async def test_readiness_rejects_inherited_table_owner_with_set_false(
 
 
 async def test_billing_context_and_operator_use_current_owner_graph(
-    empty_authority_owner, monkeypatch
+    empty_authority_owner, monkeypatch, serve_profile
 ):
     from controlplane_api.config import settings
 
@@ -890,7 +890,8 @@ async def test_billing_context_and_operator_use_current_owner_graph(
     orgs = {o["key"]: o["id"] for o in MANIFEST["organizations"]}
     actor = "primary-payer"
     engine = create_async_engine(
-        empty_authority_owner.url.set(drivername="postgresql+asyncpg")
+        empty_authority_owner.url.set(drivername="postgresql+asyncpg"),
+        pool_size=1, max_overflow=0, pool_timeout=2,
     )
     maker = async_sessionmaker(engine)
 
@@ -907,6 +908,8 @@ async def test_billing_context_and_operator_use_current_owner_graph(
             yield db
 
     app = FastAPI()
+    app.state.session_maker = maker
+    serve_profile(empty_authority_owner)
     app.include_router(router, prefix="/api/v1")
     app.dependency_overrides.update({get_current_user: user, get_db_session: database})
     from auth_service.deps import get_access_token_claims
@@ -969,6 +972,14 @@ async def test_billing_context_and_operator_use_current_owner_graph(
                     "/api/v1/authority/billing-context", headers=headers, json=body
                 )
             ).status_code == 403
+            async def scoped_claims():
+                return dict(sub=accounts[actor]["id"], scope_version=1,
+                            spanopticon_auth="tenant_session", tenant_id=str(tenant),
+                            scope_generation=MANIFEST["generation"],
+                            scope_manifest_sha256=hashlib.sha256(DATA).hexdigest(),
+                            scope_kind="network", network_id="hyperme.sh")
+
+            app.dependency_overrides[get_access_token_claims] = scoped_claims
             identity = await client.post(
                 "/api/v1/authority/identity-context", headers=headers, json=body
             )
@@ -976,6 +987,25 @@ async def test_billing_context_and_operator_use_current_owner_graph(
                 identity.status_code == 200
                 and identity.json()["user_id"] == accounts[actor]["id"]
             )
+            from user_service import tenant_directory
+
+            async def absent(tenants, subject):
+                assert tenants == [tenant] and subject == accounts[actor]["id"]
+                assert engine.pool.checkedout() == 0
+                return set()
+
+            with monkeypatch.context() as patch:
+                patch.setattr(tenant_directory, "active_profiles", absent)
+                denied = await client.post(
+                    "/api/v1/authority/identity-context", headers=headers, json=body
+                )
+                assert denied.status_code == 403
+                actor = "network-admin"
+                admin = await client.post(
+                    "/api/v1/authority/identity-context", headers=headers, json=body
+                )
+                assert admin.status_code == 200
+                actor = "primary-payer"
             async with maker() as db, db.begin(), scope(db):
                 await db.execute(
                     text(
@@ -988,6 +1018,7 @@ async def test_billing_context_and_operator_use_current_owner_graph(
                     "/api/v1/authority/identity-context", headers=headers, json=body
                 )
             ).status_code == 403
+            app.dependency_overrides[get_access_token_claims] = issuer_claims
             actor = "other-payer"
             result = await client.post(
                 "/api/v1/authority/billing-context", headers=headers, json=body

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.infrastructure.persistence.db_session import get_db_session
 from auth_service.schemas import AuthMeResponse
 from auth_service.deps import get_access_token_claims
-from user_service import organization_memberships
+from user_service import organization_memberships, tenant_directory
 from user_service.scope_api import scoped_authority_enabled
 from user_service.deps import get_current_user, require_matched_tenant
 from user_service.scoped_authority import (
@@ -312,15 +312,6 @@ async def identity_context(
         raise HTTPException(403, "Current active identity and tenant required")
     network = await tenant_network(session, body.tenant_id)
     administrative = await network_admin(session, network, me.sub)
-    async with scope(session, body.tenant_id):
-        member = await session.scalar(
-            text(
-                "SELECT EXISTS(SELECT 1 FROM users WHERE tenant_id=:tenant AND keycloak_sub=:subject AND is_active AND deleted_at IS NULL)"
-            ),
-            {"tenant": body.tenant_id, "subject": me.sub},
-        )
-    if not administrative and not member:
-        raise HTTPException(403, "Current tenant identity required")
     async with scope(session):
         identity = await session.scalar(
             text(
@@ -328,6 +319,14 @@ async def identity_context(
             ),
             {"subject": me.sub},
         )
+    if identity is None:
+        raise HTTPException(403, "Current platform identity required")
+    if not administrative:
+        # Release the read-only transaction shared with selected_scope before HTTP.
+        await session.rollback()
+        profiles = await tenant_directory.active_profiles([body.tenant_id], me.sub)
+        if body.tenant_id not in profiles:
+            raise HTTPException(403, "Current tenant identity required")
     response.headers["Cache-Control"] = "no-store"
     return {
         "version": 1,

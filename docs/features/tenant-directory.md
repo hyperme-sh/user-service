@@ -28,6 +28,16 @@ the tenant, user, requested role, operation and resulting role. An invalid
 reply returns 503. A write may have committed before a response failed.
 Read the current user list before retrying. There is no local write fallback.
 
+## Identity context
+
+For `POST /api/v1/authority/identity-context`, User checks the verified
+tenant, actor, bans and network authority. It releases the local session
+before checking the subject's active profile through
+[Plane tenant-profiles](https://github.com/hyperme-sh/plane/pull/252).
+A current network administrator needs no tenant profile. For other actors
+a missing profile returns 403 and a directory failure returns 503.
+The returned user ID remains the platform identity.
+
 ## Self profile
 
 Full User resolves `GET /api/v1/me/profile` through
