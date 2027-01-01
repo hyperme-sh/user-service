@@ -82,9 +82,20 @@ async def tenant_network(session, tenant):
 
 
 async def active_tenant(session, tenant):
-    from user_service.plane_host_tenant import scoped_activity
-
-    return await scoped_activity(tenant)
+    network = await tenant_network(session, tenant)
+    if not network:
+        return False
+    async with scope(session, tenant, network):
+        return bool(
+            await session.scalar(
+                text(
+                    """SELECT EXISTS(SELECT 1 FROM tenants t
+            JOIN authority_tenants a ON a.tenant_id=t.id JOIN authority_networks n ON n.id=a.network_id
+            WHERE t.id=:tenant AND t.is_active AND n.enabled)"""
+                ),
+                {"tenant": tenant},
+            )
+        )
 
 
 async def actor_active(session, tenant, subject):

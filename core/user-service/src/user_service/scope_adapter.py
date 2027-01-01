@@ -208,7 +208,7 @@ async def establish_login_tenant(
     request: Request, claims: dict = Depends(get_access_token_claims)
 ):
     """Create the individual profile for this deployment's portal login."""
-    from user_service.scoped_authority import active_tenant
+    from user_service.plane_host_tenant import scoped_activity
 
     destination = os.environ.get("USER_LOGIN_TENANT_ID")
     if not destination or os.environ.get("USER_SCOPED_AUTHORITY_REQUIRED") != "1":
@@ -223,9 +223,9 @@ async def establish_login_tenant(
     if (not issuer or not client or claims.get("iss") != issuer or claims.get("azp") != client
             or not isinstance(subject, str) or not subject.strip() or len(subject) > 512):
         raise HTTPException(403, "Portal identity required")
+    if not await scoped_activity(tenant):
+        raise HTTPException(403, "Login tenant inactive")
     async with request.app.state.session_maker() as db, db.begin():
-        if not await active_tenant(db, tenant):
-            raise HTTPException(403, "Login tenant inactive")
         await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:subject,0))"), {"subject": subject})
         async with scope(db):
             existing = (await db.execute(text(

@@ -4,7 +4,7 @@ import pytest
 from fastapi import HTTPException
 
 from user_service import plane_host_tenant
-from user_service.scoped_authority import active_tenant
+from user_service.plane_host_tenant import scoped_activity
 
 
 @pytest.mark.asyncio
@@ -24,9 +24,29 @@ async def test_activity_requires_current_scoped_plane_decision(monkeypatch):
         return query | next(replies)
 
     monkeypatch.setattr(plane_host_tenant, "plane_post", post)
-    assert await active_tenant(None, tenant) is True
-    assert await active_tenant(None, tenant) is False
+    assert await scoped_activity(tenant) is True
+    assert await scoped_activity(tenant) is False
     for _ in range(5):
         with pytest.raises(HTTPException) as error:
-            await active_tenant(None, tenant)
+            await scoped_activity(tenant)
         assert error.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_login_denies_inactive_tenant_before_opening_session(monkeypatch):
+    from user_service.scope_adapter import establish_login_tenant
+
+    tenant = uuid4()
+    monkeypatch.setenv("USER_LOGIN_TENANT_ID", str(tenant))
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
+    monkeypatch.setenv("KEYCLOAK_ISSUER", "issuer")
+    monkeypatch.setenv("USER_LOGIN_CLIENT_ID", "portal")
+
+    async def inactive(destination):
+        assert destination == tenant
+        return False
+
+    monkeypatch.setattr(plane_host_tenant, "scoped_activity", inactive)
+    with pytest.raises(HTTPException) as error:
+        await establish_login_tenant(None, {"sub": "person", "iss": "issuer", "azp": "portal"})
+    assert error.value.status_code == 403
