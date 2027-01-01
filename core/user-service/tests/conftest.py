@@ -214,7 +214,7 @@ def _serve_activity(monkeypatch, engine):
 
 
 @pytest.fixture
-def empty_authority_owner(migrated_sync_url):
+def empty_authority_owner(migrated_sync_url, monkeypatch):
     """A disposable nonprivileged User namespace, never the shared TEST database."""
     from importlib.resources import files
     from sqlalchemy.engine import make_url
