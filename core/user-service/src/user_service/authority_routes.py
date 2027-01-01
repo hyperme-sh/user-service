@@ -1,5 +1,6 @@
 """Normal authenticated owner checks and organization-scoped member administration."""
 
+import os
 from typing import Literal
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -11,6 +12,7 @@ from auth_service.schemas import AuthMeResponse
 from auth_service.deps import get_access_token_claims
 from user_service import organization_memberships, tenant_directory
 from user_service.scope_api import scoped_authority_enabled
+from user_service._startup_contract import TEST_ISSUER
 from user_service.deps import get_current_user, require_matched_tenant
 from user_service.scoped_authority import (
     allowed,
@@ -39,6 +41,17 @@ async def selected_scope(
         or claims.get("spanopticon_auth") != "tenant_session"
     ):
         raise HTTPException(403, "Verified scope identity required")
+    if (claims.get("scope_generation") == "startup-v1"
+            and os.getenv("KEYCLOAK_ISSUER") == TEST_ISSUER
+            and request.scope.get("endpoint") in (identity_context, check_authority)):
+        from user_service import plane_startup_context as startup
+
+        if str(tenant) != startup.TENANT or me.tenant_id != tenant or me.sub != startup.PERSON:
+            raise startup.refused()
+        # Only these two read handlers revalidate the complete signed token
+        # and the requested organization through Plane before returning.
+        request.state.plane_startup_read = True
+        return
     seal = (
         await session.execute(
             text("SELECT generation,manifest_sha256 FROM authority_fixture_generation")
@@ -145,6 +158,14 @@ async def check_authority(
         "X-Tenant-ID"
     ] != str(me.tenant_id):
         raise HTTPException(403, "Tenant cross-check differs")
+    if getattr(request.state, "plane_startup_read", False):
+        from user_service import plane_startup_context as startup
+
+        if body.action not in ("organization.read", "organization.admin"):
+            raise startup.refused()
+        grant = await startup.current(request, body, body.organization_id)
+        decision = body.action == "organization.read" or grant["role"] == "admin"
+        return {**body.model_dump(mode="json"), "subject": me.sub, "allowed": decision}
     subject_matches = body.cancel_subject is None or body.cancel_subject == me.sub
     result = subject_matches and await allowed(
         session,
@@ -308,6 +329,10 @@ async def identity_context(
         body.tenant_id
     ):
         raise HTTPException(403, "Identity context must match the verified tenant")
+    if getattr(request.state, "plane_startup_read", False):
+        from user_service import plane_startup_context as startup
+
+        return await startup.identity(body, request)
     if not await actor_active(session, body.tenant_id, me.sub):
         raise HTTPException(403, "Current active identity and tenant required")
     network = await tenant_network(session, body.tenant_id)

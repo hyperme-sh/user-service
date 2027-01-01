@@ -245,6 +245,42 @@ def test_checked_organization_session_is_identity_only(staged, monkeypatch):
     assert s.client.post(context, json=body, headers=headers()).status_code == 403
 
 
+def test_full_user_signed_startup_reads(staged, monkeypatch):
+    import time
+    import jwt
+    from controlplane_identity.security import tenant_session_jwt as session
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from user_service.app import create_app as full_app
+
+    s = staged
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
+    app = full_app()
+    app.state.session_maker = async_sessionmaker()
+    client = TestClient(app)
+    claims = dict(sub=owner.PERSON, tenant_id=owner.TENANT, iss=session.ISSUER, spanopticon_auth="tenant_session",
+                  exp=int(time.time()) + 300, azp="controlplane-frontend", purpose="organization", scope_version=1,
+                  scope_kind="organization", organization_id=str(owner.ORGANIZATION), network_id="hyperme.sh",
+                  scope_generation="startup-v1", scope_manifest_sha256=s.command["mapping_sha256"])
+    headers = {**bearer(jwt.encode(claims, SESSION_SECRET, algorithm=session.ALG)), "X-Tenant-ID": owner.TENANT}
+    body = dict(version=1, request_id=str(uuid4()), tenant_id=owner.TENANT)
+    target = dict(body, action="organization.admin", organization_id=str(owner.ORGANIZATION))
+    context = "/api/v1/authority/identity-context"
+    check = "/api/v1/authority/check"
+    assert client.post(check, headers=headers, json=dict(target, action="lease.purchase")).status_code == 403
+    assert client.post(check, headers=headers, json=dict(target, organization_id=str(uuid4()))).status_code == 403
+    assert not s.calls
+    s.replies.append(httpx.Response(200, json=dict(s.grant, startup_lease_id=None)))
+    reply = client.post(context, headers=headers, json=body)
+    assert reply.status_code == 200 and reply.json()["user_id"] == owner.PERSON
+    for role, allowed in (("admin", True), ("member", False)):
+        s.replies.append(httpx.Response(200, json=dict(s.grant, role=role, startup_lease_id=None)))
+        reply = client.post(check, headers=headers, json=target)
+        assert reply.status_code == 200 and reply.json()["allowed"] is allowed
+    for path, payload in ((context, body), (check, target)):
+        s.replies.append(httpx.Response(200, content="null"))
+        assert client.post(path, headers=headers, json=payload).status_code == 403
+
+
 def test_control_key_is_current_member_only(staged):
     s = staged
     selection = dict(subject=owner.CONTROL_PERSON, tenant_id=owner.CONTROL, organization_id=str(owner.CONTROL_ORG))

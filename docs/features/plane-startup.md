@@ -57,6 +57,15 @@ history still require the full service. Keep both tokens unset until the
 authority data, grants and private HTTPS path are ready. The
 [TEST spec](https://github.com/hyperme-sh/spanopticon/pull/254) remains draft.
 
+## Signed TEST startup reads in full User
+
+For the fixed TEST owner with a signed `startup-v1` session, full User
+uses the [Plane startup scope](https://github.com/hyperme-sh/plane/pull/291)
+on every identity-context and organization read or admin check. A missing
+grant denies access. User verifies the signed organization and mapping
+before returning the identity or role decision. These checks grant no
+purchase permission. Key issuance and billing use their own handlers.
+
 ## TEST startup owner and renter keys
 
 For the [startup consumer scenario](https://github.com/hyperme-sh/docs/blob/main/architecture/startup-consumers.md),
