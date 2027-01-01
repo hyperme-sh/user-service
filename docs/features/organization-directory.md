@@ -43,8 +43,6 @@ its separate setup checks. Full User remains outside staged TEST.
 
 See the [shared contract](https://github.com/hyperme-sh/docs/blob/main/architecture/organization-memberships.md).
 
-Plane migration 0088 must run with legacy User writers stopped before
-switching existing grants. See the [migration prerequisites](https://github.com/hyperme-sh/plane/blob/main/docs/features/organization-memberships.md).
 The legacy startup /scope endpoint reads only its own reconciled binding
 and enabled startup membership. Ordinary administration and billing never
 fall back to those rows.
