@@ -2,12 +2,10 @@
 from dataclasses import dataclass
 import uuid
 
-from sqlalchemy import select
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from controlplane_db.models import Tenant
-from controlplane_tenancy.tenant_guc import set_current_tenant_id_guc
-from controlplane_tenancy.tenant_membership import get_tenant_membership_row
-from user_service.infrastructure.operator_store import active_ban
+
+from user_service import plane_host_bans, tenant_directory
 from user_service.registration_ban_fixture import SUBJECT as REGISTRATION_BAN_SUBJECT
 
 
@@ -25,14 +23,22 @@ async def authorize_session_member(subject: str, tenant_id: uuid.UUID, session: 
         from auth_service.schemas import AuthMeResponse
         grant = await authorize_tenant_switch(AuthMeResponse(sub=subject), tenant_id, session)
         return SessionMemberGrant(user_id=grant.user_id) if grant and grant.user_id else None
-    await set_current_tenant_id_guc(session, tenant_id)
-    tenant = await session.scalar(select(Tenant.id).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)))
-    if tenant is None:
+    return await plane_session_member(subject, tenant_id, None)
+
+
+async def plane_session_member(subject: str, tenant_id: uuid.UUID, caller: str | None) -> SessionMemberGrant | None:
+    if subject == REGISTRATION_BAN_SUBJECT:
         return None
-    member = await get_tenant_membership_row(session, tenant_id, keycloak_sub=subject)
-    if (member is None or member.keycloak_sub != subject or not member.is_active
-            or member.deleted_at is not None
-            or await active_ban(session, tenant_id, 'user', member.id) is not None):
+    try:
+        member = await tenant_directory.find_profile(tenant_id, subject, caller=caller)
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            return None
+        raise
+    if member is None:
         return None
-    # Identity facts do not grant a portal role or host setup capability.
+    query = dict(tenant_id=str(tenant_id), request_id=str(uuid.uuid4()),
+                 users=[str(member.id)], groups=[], devices=[])
+    if await plane_host_bans.predicate(query, caller):
+        return None
     return SessionMemberGrant(user_id=member.id)

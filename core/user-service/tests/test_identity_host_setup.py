@@ -118,3 +118,36 @@ async def test_current_switch_command_enforces_durable_owner_decision(host_owner
     else:
         assert reply.json()['user_id'] == str(s.user)
         assert reply.json()['role_name'] == 'host'
+
+
+@pytest.fixture(autouse=True)
+def session_plane(monkeypatch, host_owner):
+    from fastapi import HTTPException
+    from user_service import plane_host_bans, tenant_directory
+
+    async def post(query, caller, **kwargs):
+        assert caller == host_owner.headers["Authorization"]
+        async with host_owner.root.begin() as db:
+            await db.execute(text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"), query)
+            if kwargs["operation"] == "tenant-profile":
+                assert kwargs["token_env_var"] == "PLANE_USER_TENANT_DIRECTORY_TOKEN"
+                if not await db.scalar(text("SELECT is_active FROM tenants WHERE id=:tenant_id"), query):
+                    raise HTTPException(403, kwargs["errors"][403])
+                row = (await db.execute(text("""
+                    SELECT id, tenant_id, email, first_name, last_name, gender, role_id,
+                           sociacl_attributes, is_active, deleted_at
+                    FROM users WHERE tenant_id=:tenant_id AND keycloak_sub=:subject
+                      AND is_active AND deleted_at IS NULL
+                """), query)).mappings().one_or_none()
+                return dict(query, user=dict(row) if row else None)
+            assert kwargs["operation"] == "active-ban"
+            assert kwargs["token_env_var"] == "PLANE_USER_BANS_TOKEN"
+            assert query["users"] == [str(host_owner.user)] and not query["groups"] and not query["devices"]
+            banned = await db.scalar(text("""
+                SELECT EXISTS(SELECT 1 FROM operator_bans WHERE tenant_id=:tenant
+                    AND subject_id=:member AND subject_kind='user' AND lifted_at IS NULL)
+            """), {"tenant": uuid.UUID(query["tenant_id"]), "member": host_owner.user})
+            return dict(tenant_id=query["tenant_id"], request_id=query["request_id"], banned=banned)
+
+    monkeypatch.setattr(tenant_directory, "plane_post", post)
+    monkeypatch.setattr(plane_host_bans, "plane_post", post)

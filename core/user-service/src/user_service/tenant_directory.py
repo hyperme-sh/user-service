@@ -72,10 +72,10 @@ async def change_role(tenant_id: UUID, user_id: UUID, role_id: UUID, operation: 
         raise HTTPException(503, unavailable, headers=NO_STORE) from None
 
 
-async def find_profile(tenant_id: UUID, subject: str) -> UserResponse | None:
+async def find_profile(tenant_id: UUID, subject: str, *, caller: str | None = None) -> UserResponse | None:
     query = dict(tenant_id=str(tenant_id), subject=subject)
     raw = await plane_post(
-        query, None, operation="tenant-profile", token_env_var="PLANE_USER_TENANT_DIRECTORY_TOKEN",
+        query, caller, operation="tenant-profile", token_env_var="PLANE_USER_TENANT_DIRECTORY_TOKEN",
         unavailable=UNAVAILABLE, max_bytes=1024 * 1024, errors={403: "Current active tenant required"},
     )
     try:

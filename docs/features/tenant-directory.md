@@ -35,7 +35,7 @@ Full User resolves `GET /api/v1/me/profile` through
 with the same directory read credential. User verifies the matched tenant
 and retains scoped identity and ban checks before calling Plane. It passes
 only the tenant and verified subject. An absent active binding returns
-404, a refused tenant returns 403, and an invalid or mismatched response
+404, a confirmed unavailable tenant returns 403, and an invalid or mismatched response
 returns 503. User never provisions a profile or falls back to local SQL.
 Staged User does not serve this route.
 
@@ -49,3 +49,18 @@ request after releasing the database connection. More than 128 candidate
 profiles returns 503 before sending the request.
 A missing profile omits that tenant. A directory outage returns 503 instead
 of a partial list. The response contains only tenant and network metadata.
+
+## Auth session membership
+
+When scoped authority is disabled, the private Auth command
+`POST /api/v1/internal/identity/session-member` resolves the exact subject
+through Plane’s `tenant-profile` and checks `active-ban` for the returned
+user ID with `PLANE_USER_BANS_TOKEN`. A confirmed unavailable tenant, missing profile
+or current user ban yields no grant. A transport failure or malformed reply
+returns 503. The command never opens a local database session in this mode.
+The scoped path still requires the existing tenant-switch authorization.
+
+Only Plane’s explicit `Directory tenant unavailable` denial indicates an
+absent or inactive tenant. Other profile 403 responses return 503. A rejected
+service credential logs the setting name `PLANE_USER_TENANT_DIRECTORY_TOKEN`
+without the value or response body.
