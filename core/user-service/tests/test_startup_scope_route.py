@@ -42,7 +42,7 @@ async def test_scope_route_only_reads_current_synthetic_membership(monkeypatch):
     monkeypatch.setenv('USER_STARTUP_READ_TOKEN', 'test-reader')
     monkeypatch.setattr(startup_routes, 'configuration', Mock(return_value=config))
     membership = AsyncMock(return_value={'user_id': ACTOR, 'role': 'admin', 'can_purchase_leases': False})
-    monkeypatch.setattr(startup_routes, 'organization_member', membership)
+    monkeypatch.setattr(startup_routes, 'startup_organization_member', membership)
     monkeypatch.setattr(startup_routes, 'startup_scope_identity', AsyncMock(return_value=(ACTOR, 'startup-v1', STAMP)))
     monkeypatch.setattr(startup_routes, 'tenant_network', AsyncMock(return_value='hyperme.sh'))
 

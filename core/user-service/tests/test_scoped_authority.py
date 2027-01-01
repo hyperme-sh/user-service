@@ -853,6 +853,17 @@ async def test_startup_concurrent_creation_and_broker_replay(startup):
     async with s.maker() as db, db.begin(), scope(db,s.tenant):
         assert await db.scalar(text('SELECT count(*) FROM users WHERE sso_provider_id=:key'),
             {'key':'entra:'+config['binding']['entra']['tenant_id']+':'+config['binding']['entra']['object_id']}) == 1
+    from user_service.startup_identity import startup_organization_member
+    org_id = uuid.UUID(result['organizations'][0]['id'])
+    with patch('user_service.organization_memberships.member', side_effect=AssertionError):
+        async with s.maker() as db, db.begin():
+            member = await startup_organization_member(db, s.tenant, org_id, result['person_id'])
+            assert str(member['user_id']) == result['person_id']
+            async with scope(db, s.tenant):
+                await db.execute(text("""UPDATE organization_memberships SET enabled=false
+                    WHERE tenant_id=:tenant AND organization_id=:org AND user_id=:person"""),
+                    {'tenant': s.tenant, 'org': org_id, 'person': member['user_id']})
+            assert await startup_organization_member(db, s.tenant, org_id, result['person_id']) is None
 
 
 async def test_test_oidc_startup_extends_the_sealed_schema_and_pins_the_subject(startup, monkeypatch):
