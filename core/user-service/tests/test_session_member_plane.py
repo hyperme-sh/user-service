@@ -45,3 +45,38 @@ async def test_session_member_without_database(monkeypatch, failure):
         assert reply.status_code == 503
     else:
         assert reply.status_code == 200 and reply.json() == {"user_id": user}
+
+
+@pytest.mark.parametrize("content,status", [
+    (b'{"detail":"Directory tenant unavailable"}', 200),
+    (b'{"detail":"Service credential required"}', 503),
+    (b'{"detail":"Directory tenant mismatch"}', 503),
+    (b'{"detail":"other","detail":"Directory tenant unavailable"}', 503),
+    (b'{"detail":"Directory tenant unavailable"}' + b' ' * 1024, 503),
+    (b'not JSON', 503),
+])
+async def test_profile_denial_through_transport(monkeypatch, caplog, content, status):
+    app = FastAPI()
+    app.include_router(router)
+    monkeypatch.delenv("USER_SCOPED_AUTHORITY_REQUIRED", raising=False)
+    monkeypatch.setenv("AUTH_IDENTITY_OWNER_TOKEN", "fixture-owner")
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.invalid")
+    monkeypatch.setenv("PLANE_USER_TENANT_DIRECTORY_TOKEN", "fixture-directory")
+    original = httpx.AsyncClient
+
+    def handle(request):
+        assert request.url.path.endswith("/user/tenant-profile")
+        assert request.headers["authorization"] == "Bearer fixture-directory"
+        return httpx.Response(403, content=content)
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handle), **kw))
+    async with original(transport=httpx.ASGITransport(app), base_url="http://owner.test") as client:
+        reply = await client.post("/internal/identity/session-member",
+                                  json=dict(subject="verified", tenant_id=str(uuid4())),
+                                  headers={"Authorization": "Bearer fixture-owner"})
+    assert reply.status_code == status
+    if status == 200:
+        assert reply.json() is None
+    if b"Service credential required" in content:
+        assert "PLANE_USER_TENANT_DIRECTORY_TOKEN" in caplog.text
+        assert "fixture-directory" not in caplog.text

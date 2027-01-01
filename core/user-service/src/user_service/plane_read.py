@@ -47,6 +47,27 @@ def plane_credential(token_env_var, unavailable):
     return token
 
 
+async def _read_json(reply, max_bytes):
+    if reply.headers.get("content-encoding", "identity") != "identity":
+        raise ValueError()
+    raw = bytearray()
+    async for chunk in reply.aiter_bytes(chunk_size=1024):
+        if len(raw) + len(chunk) > max_bytes:
+            raise ValueError()
+        raw.extend(chunk)
+    return json.loads(raw, object_pairs_hook=unique_fields)
+
+
+async def _check_profile_denial(reply, token_env_var):
+    """Only a confirmed tenant denial can mean no session membership."""
+    error = await _read_json(reply, 1024)
+    if error == {"detail": "Directory tenant unavailable"}:
+        return
+    if error == {"detail": "Service credential required"}:
+        logger.error("Plane rejected the service credential configured by %s", token_env_var)
+    raise ValueError()
+
+
 async def plane_post(query, caller, *, operation, token_env_var, unavailable, errors=None, test_registration=False, max_bytes=1024, operator_session=None):
     token = plane_credential(token_env_var, unavailable)
     try:
@@ -84,15 +105,12 @@ async def plane_post(query, caller, *, operation, token_env_var, unavailable, er
         ) as client:
             async with client.stream("POST", url.join("/api/v1/hypermesh/internal/user/" + operation),
                                      headers=headers, json=query) as reply:
+                if operation == "tenant-profile" and reply.status_code == 403:
+                    await _check_profile_denial(reply, token_env_var)
                 if errors and reply.status_code in errors:
                     raise HTTPException(reply.status_code, errors[reply.status_code], headers=NO_STORE)
-                if reply.status_code != 200 or reply.headers.get("content-encoding", "identity") != "identity":
+                if reply.status_code != 200:
                     raise ValueError()
-                raw = bytearray()
-                async for chunk in reply.aiter_bytes(chunk_size=1024):
-                    if len(raw) + len(chunk) > max_bytes:
-                        raise ValueError()
-                    raw.extend(chunk)
-        return json.loads(raw, object_pairs_hook=unique_fields)
+                return await _read_json(reply, max_bytes)
     except (ValueError, TimeoutError, httpx.InvalidURL, httpx.HTTPError, RecursionError):
         raise HTTPException(503, unavailable, headers=NO_STORE) from None

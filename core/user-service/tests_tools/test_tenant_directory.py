@@ -117,7 +117,8 @@ async def test_profile_binding(monkeypatch):
             await profile(tenant, query["subject"])
         assert error.value.status_code == 503
     for reply, status in [(httpx.Response(200, json=dict(query, user=None)), 404),
-                          (httpx.Response(403), 403), (httpx.Response(404), 503)]:
+                          (httpx.Response(403, json={"detail": "Directory tenant unavailable"}), 403),
+                          (httpx.Response(403), 503), (httpx.Response(404), 503)]:
         replies.append(reply)
         with pytest.raises(HTTPException) as error:
             await profile(tenant, query["subject"])
