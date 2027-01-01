@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.infrastructure.persistence.db_session import get_db_session
 from auth_service.schemas import AuthMeResponse
 from auth_service.deps import get_access_token_claims
-from user_service import organization_memberships
+from user_service import organization_memberships, tenant_directory
 from user_service.scope_api import scoped_authority_enabled
 from user_service.deps import get_current_user, require_matched_tenant
 from user_service.scoped_authority import (
@@ -293,7 +293,6 @@ async def identity_context(
     request: Request,
     response: Response,
     me: AuthMeResponse = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db_session),
 ):
     from datetime import UTC, datetime
     from user_service.scoped_authority import (
@@ -308,26 +307,24 @@ async def identity_context(
         body.tenant_id
     ):
         raise HTTPException(403, "Identity context must match the verified tenant")
-    if not await actor_active(session, body.tenant_id, me.sub):
-        raise HTTPException(403, "Current active identity and tenant required")
-    network = await tenant_network(session, body.tenant_id)
-    administrative = await network_admin(session, network, me.sub)
-    async with scope(session, body.tenant_id):
-        member = await session.scalar(
-            text(
-                "SELECT EXISTS(SELECT 1 FROM users WHERE tenant_id=:tenant AND keycloak_sub=:subject AND is_active AND deleted_at IS NULL)"
-            ),
-            {"tenant": body.tenant_id, "subject": me.sub},
-        )
-    if not administrative and not member:
-        raise HTTPException(403, "Current tenant identity required")
-    async with scope(session):
-        identity = await session.scalar(
-            text(
-                "SELECT id FROM users WHERE tenant_id IS NULL AND keycloak_sub=:subject"
-            ),
-            {"subject": me.sub},
-        )
+    async with request.app.state.session_maker() as session, session.begin():
+        if not await actor_active(session, body.tenant_id, me.sub):
+            raise HTTPException(403, "Current active identity and tenant required")
+        network = await tenant_network(session, body.tenant_id)
+        administrative = await network_admin(session, network, me.sub)
+        async with scope(session):
+            identity = await session.scalar(
+                text(
+                    "SELECT id FROM users WHERE tenant_id IS NULL AND keycloak_sub=:subject"
+                ),
+                {"subject": me.sub},
+            )
+    if identity is None:
+        raise HTTPException(403, "Current platform identity required")
+    if not administrative:
+        profiles = await tenant_directory.active_profiles([body.tenant_id], me.sub)
+        if body.tenant_id not in profiles:
+            raise HTTPException(403, "Current tenant identity required")
     response.headers["Cache-Control"] = "no-store"
     return {
         "version": 1,
