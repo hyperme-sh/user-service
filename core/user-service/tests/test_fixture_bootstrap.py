@@ -673,6 +673,8 @@ async def test_portal_controls_follow_current_org_billing_and_host_capabilities(
                         "UPDATE organization_memberships SET can_purchase_leases=false"
                     )
                 )
+        # Plane reads committed grants on a separate connection.
+        async with maker() as db, db.begin():
             actor = AuthMeResponse(
                 sub=accounts["primary-payer"]["id"], groups=["renter"]
             )
@@ -1281,6 +1283,6 @@ async def test_recreated_owner_oauth_grants(empty_authority_owner, recreation):
                         tenant["active"] and actor["tenant_role"] == "admin")
                     member = await organization_member(session, tid, oid, actor["id"])
                     expected = actor["main_organization_role"] if tenant["active"] else None
-                    assert (member.role if member else None) == expected
+                    assert (member["role"] if member else None) == expected
     finally:
         await engine.dispose()
