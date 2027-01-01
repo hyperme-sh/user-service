@@ -293,6 +293,7 @@ async def identity_context(
     request: Request,
     response: Response,
     me: AuthMeResponse = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
 ):
     from datetime import UTC, datetime
     from user_service.scoped_authority import (
@@ -307,21 +308,22 @@ async def identity_context(
         body.tenant_id
     ):
         raise HTTPException(403, "Identity context must match the verified tenant")
-    async with request.app.state.session_maker() as session, session.begin():
-        if not await actor_active(session, body.tenant_id, me.sub):
-            raise HTTPException(403, "Current active identity and tenant required")
-        network = await tenant_network(session, body.tenant_id)
-        administrative = await network_admin(session, network, me.sub)
-        async with scope(session):
-            identity = await session.scalar(
-                text(
-                    "SELECT id FROM users WHERE tenant_id IS NULL AND keycloak_sub=:subject"
-                ),
-                {"subject": me.sub},
-            )
+    if not await actor_active(session, body.tenant_id, me.sub):
+        raise HTTPException(403, "Current active identity and tenant required")
+    network = await tenant_network(session, body.tenant_id)
+    administrative = await network_admin(session, network, me.sub)
+    async with scope(session):
+        identity = await session.scalar(
+            text(
+                "SELECT id FROM users WHERE tenant_id IS NULL AND keycloak_sub=:subject"
+            ),
+            {"subject": me.sub},
+        )
     if identity is None:
         raise HTTPException(403, "Current platform identity required")
     if not administrative:
+        # Release the read-only transaction shared with selected_scope before HTTP.
+        await session.rollback()
         profiles = await tenant_directory.active_profiles([body.tenant_id], me.sub)
         if body.tenant_id not in profiles:
             raise HTTPException(403, "Current tenant identity required")
