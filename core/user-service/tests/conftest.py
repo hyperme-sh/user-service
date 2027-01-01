@@ -223,11 +223,25 @@ def empty_authority_owner(migrated_sync_url):
 @pytest.fixture
 def organization_plane(monkeypatch, migrated_sync_url, request):
     """Serve the private directory projection from the disposable fixture."""
-    from fastapi import HTTPException
-    from user_service import organization_directory
-
     owner = "empty_authority_owner" in request.fixturenames
     engine = request.getfixturevalue("empty_authority_owner") if owner else create_engine(migrated_sync_url)
+
+    _serve_organizations(monkeypatch, engine)
+    try:
+        yield
+    finally:
+        if not owner:
+            engine.dispose()
+
+
+@pytest.fixture
+def serve_organizations(monkeypatch):
+    return lambda engine: _serve_organizations(monkeypatch, engine)
+
+
+def _serve_organizations(monkeypatch, engine):
+    from fastapi import HTTPException
+    from user_service import organization_directory
 
     async def post(query, caller, **kwargs):
         assert kwargs["token_env_var"] == "PLANE_USER_ORG_DIRECTORY_TOKEN"
@@ -280,11 +294,6 @@ def organization_plane(monkeypatch, migrated_sync_url, request):
 
     monkeypatch.setattr(organization_links, "plane_post", create)
     monkeypatch.setattr(organization_directory, "plane_post", post)
-    try:
-        yield
-    finally:
-        if not owner:
-            engine.dispose()
 
 
 @pytest.fixture

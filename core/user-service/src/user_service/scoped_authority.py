@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from user_service import registration_ban_fixture
+from user_service import organization_directory, registration_ban_fixture
 
 
 @asynccontextmanager
@@ -205,15 +205,30 @@ async def allowed(
         or organization is None
     ):
         return False
-    async with scope(session, tenant):
-        exists = await session.scalar(
-            text(
-                "SELECT EXISTS(SELECT 1 FROM organizations WHERE id=:org AND tenant_id=:tenant)"
-            ),
-            {"org": organization, "tenant": tenant},
-        )
-    if not exists:
+    if not await _organization_grant(session, tenant, organization, subject, action):
         return False
+    return await _current_organization(tenant, organization) is not None
+
+
+async def _current_organization(tenant, organization):
+    try:
+        return await organization_directory.detail(tenant, organization)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            return None
+        raise
+
+
+async def readable_organization(session, tenant, organization, subject):
+    """Check the local grant before fetching the scoped Plane row exactly once."""
+    if not await active_tenant(session, tenant) or not await _organization_grant(
+        session, tenant, organization, subject, "organization.read"
+    ):
+        raise HTTPException(403, "Authority is outside the current scope")
+    return await _current_organization(tenant, organization)
+
+
+async def _organization_grant(session, tenant, organization, subject, action):
     # Network/tenant administration is not permission to spend an org's money.
     if action != "lease.purchase" and await tenant_admin(session, tenant, subject):
         return True

@@ -43,7 +43,7 @@ def bootstrap(engine, data=DATA, bindings=BINDINGS, **changes):
 
 
 async def test_canonical_graph_has_no_implicit_network_admin_tenant_role(
-    empty_authority_owner,
+    empty_authority_owner, organization_plane,
 ):
     owner = empty_authority_owner
     receipt = bootstrap(owner)
@@ -691,7 +691,7 @@ async def test_portal_controls_follow_current_org_billing_and_host_capabilities(
     ],
 )
 async def test_stale_actor_cannot_use_scoped_authority_after_user_ban(
-    empty_authority_owner, monkeypatch, key, kind, action
+    empty_authority_owner, monkeypatch, key, kind, action, organization_plane
 ):
     bootstrap(empty_authority_owner)
     monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
