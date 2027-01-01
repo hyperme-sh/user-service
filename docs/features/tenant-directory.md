@@ -64,3 +64,12 @@ Only Plane’s explicit `Directory tenant unavailable` denial indicates an
 absent or inactive tenant. Other profile 403 responses return 503. A rejected
 service credential logs the setting name `PLANE_USER_TENANT_DIRECTORY_TOKEN`
 without the value or response body.
+
+## Scoped tenant activity
+
+User asks Plane's private `host-tenant` operation with `scoped=true` and
+`PLANE_USER_HOST_TENANT_TOKEN` on each scoped tenant activity check.
+Plane verifies the active tenant and enabled network in a single snapshot.
+User requires the same tenant, request ID and scope with a boolean decision.
+An inactive result denies access. A failed or malformed reply returns 503.
+This decision alone grants no membership or administrator rights.
