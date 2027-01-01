@@ -196,6 +196,23 @@ def closure_sync_url(migrated_sync_url):
     return migrated_sync_url
 
 
+def _serve_activity(monkeypatch, engine):
+    """Mirror Plane's scoped tenant decision for disposable authority fixtures."""
+    async def activity(tenant):
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :id, true)"), {"id": str(tenant)})
+            network = db.scalar(text("SELECT network_id FROM authority_tenants WHERE tenant_id=:id"), {"id": tenant})
+            if not network:
+                return False
+            db.execute(text("SELECT set_config('app.current_network_id', :id, true)"), {"id": network})
+            return db.scalar(text("""SELECT EXISTS (
+                SELECT FROM tenants t JOIN authority_tenants a ON a.tenant_id=t.id
+                JOIN authority_networks n ON n.id=a.network_id
+                WHERE t.id=:id AND t.is_active AND n.enabled)"""), {"id": tenant})
+
+    monkeypatch.setattr("user_service.plane_host_tenant.scoped_activity", activity)
+
+
 @pytest.fixture
 def empty_authority_owner(migrated_sync_url, monkeypatch):
     """A disposable nonprivileged User namespace, never the shared TEST database."""
@@ -211,6 +228,7 @@ def empty_authority_owner(migrated_sync_url, monkeypatch):
         db.exec_driver_sql(f'ALTER ROLE "{name}" SET search_path TO "{name}",public')
     engine=create_engine(make_url(migrated_sync_url).set(username=name,password=password))
     migrate(engine,revision='0001_owner_schema',ddl=Path(__file__).parent.joinpath('fixtures/owner-schema.sql').read_text())
+    _serve_activity(monkeypatch, engine)
     install(engine)
     _serve_memberships(monkeypatch, engine)
     try:yield engine
@@ -244,6 +262,7 @@ def _serve_organizations(monkeypatch, engine):
     _serve_memberships(monkeypatch, engine)
     from fastapi import HTTPException
     from user_service import organization_directory
+    _serve_activity(monkeypatch, engine)
 
     async def post(query, caller, **kwargs):
         assert kwargs["token_env_var"] == "PLANE_USER_ORG_DIRECTORY_TOKEN"
