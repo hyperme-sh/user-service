@@ -4,6 +4,7 @@ The earlier identity_scope_* prototype is not mounted or provisioned. Preserve
 its consumer DTO without creating a second set of grants or seed controller.
 """
 
+import logging
 import os
 import uuid
 from pydantic import BaseModel, ConfigDict, Field
@@ -203,6 +204,18 @@ async def check_network(
         )
 
 
+def login_unavailable(setting):
+    logging.getLogger(__name__).error("Missing or invalid login setting %s", setting)
+    return HTTPException(503, "Login tenant unavailable")
+
+
+def login_setting(name):
+    value = os.environ.get(name)
+    if not value or not value.strip():
+        raise login_unavailable(name)
+    return value
+
+
 @router.post("/authority/login-tenant", status_code=204)
 async def establish_login_tenant(
     request: Request, claims: dict = Depends(get_access_token_claims)
@@ -210,17 +223,17 @@ async def establish_login_tenant(
     """Create the individual profile for this deployment's portal login."""
     from user_service.plane_host_tenant import scoped_activity
 
-    destination = os.environ.get("USER_LOGIN_TENANT_ID")
-    if not destination or os.environ.get("USER_SCOPED_AUTHORITY_REQUIRED") != "1":
-        raise HTTPException(503, "Login tenant unavailable")
+    destination = login_setting("USER_LOGIN_TENANT_ID")
     try:
         tenant = uuid.UUID(destination)
     except ValueError:
-        raise HTTPException(503, "Login tenant unavailable") from None
-    issuer = os.environ.get("KEYCLOAK_ISSUER")
-    client = os.environ.get("USER_LOGIN_CLIENT_ID")
+        raise login_unavailable("USER_LOGIN_TENANT_ID") from None
+    if login_setting("USER_SCOPED_AUTHORITY_REQUIRED") != "1":
+        raise login_unavailable("USER_SCOPED_AUTHORITY_REQUIRED")
+    issuer = login_setting("KEYCLOAK_ISSUER")
+    client = login_setting("USER_LOGIN_CLIENT_ID")
     subject = claims.get("sub")
-    if (not issuer or not client or claims.get("iss") != issuer or claims.get("azp") != client
+    if (claims.get("iss") != issuer or claims.get("azp") != client
             or not isinstance(subject, str) or not subject.strip() or len(subject) > 512):
         raise HTTPException(403, "Portal identity required")
     if not await scoped_activity(tenant):

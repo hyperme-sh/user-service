@@ -75,3 +75,8 @@ Plane verifies the active tenant and enabled network in a single snapshot.
 User requires the same tenant, request ID and scope with a boolean decision.
 An inactive result denies access. A failed or malformed reply returns 503.
 This decision alone grants no membership or administrator rights.
+
+Login requires a UUID in `USER_LOGIN_TENANT_ID`, `USER_SCOPED_AUTHORITY_REQUIRED=1`,
+and nonblank `KEYCLOAK_ISSUER` and `USER_LOGIN_CLIENT_ID`. Configuration
+errors return 503 and log the setting name without its value. A token with
+a different issuer or client returns 403.

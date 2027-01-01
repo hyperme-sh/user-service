@@ -50,3 +50,32 @@ async def test_login_denies_inactive_tenant_before_opening_session(monkeypatch):
     with pytest.raises(HTTPException) as error:
         await establish_login_tenant(None, {"sub": "person", "iss": "issuer", "azp": "portal"})
     assert error.value.status_code == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("setting,value", [
+    ("USER_LOGIN_TENANT_ID", None),
+    ("USER_LOGIN_TENANT_ID", "invalid-tenant-marker"),
+    ("USER_SCOPED_AUTHORITY_REQUIRED", None),
+    ("USER_SCOPED_AUTHORITY_REQUIRED", "invalid-mode-marker"),
+    ("KEYCLOAK_ISSUER", None),
+    ("KEYCLOAK_ISSUER", "  "),
+    ("USER_LOGIN_CLIENT_ID", None),
+])
+async def test_login_configuration_error_names_only_setting(monkeypatch, caplog, setting, value):
+    from user_service.scope_adapter import establish_login_tenant
+
+    monkeypatch.setenv("USER_LOGIN_TENANT_ID", str(uuid4()))
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
+    monkeypatch.setenv("KEYCLOAK_ISSUER", "issuer-marker")
+    monkeypatch.setenv("USER_LOGIN_CLIENT_ID", "client-marker")
+    if value is None:
+        monkeypatch.delenv(setting)
+    else:
+        monkeypatch.setenv(setting, value)
+    with pytest.raises(HTTPException) as error:
+        await establish_login_tenant(None, {"sub": "subject-marker"})
+    assert error.value.status_code == 503
+    assert error.value.detail == "Login tenant unavailable"
+    assert ("user_service.scope_adapter", 40, f"Missing or invalid login setting {setting}") in caplog.record_tuples
+    assert "marker" not in caplog.text
