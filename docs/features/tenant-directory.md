@@ -49,3 +49,13 @@ request after releasing the database connection. More than 128 candidate
 profiles returns 503 before sending the request.
 A missing profile omits that tenant. A directory outage returns 503 instead
 of a partial list. The response contains only tenant and network metadata.
+
+## Auth session membership
+
+When scoped authority is disabled, the private Auth command
+`POST /api/v1/internal/identity/session-member` resolves the exact subject
+through Plane’s `tenant-profile` and checks `active-ban` for the returned
+user ID with `PLANE_USER_BANS_TOKEN`. An unavailable tenant, missing profile
+or current user ban yields no grant. A transport failure or malformed reply
+returns 503. The command never opens a local database session in this mode.
+The scoped path still requires the existing tenant-switch authorization.

@@ -37,20 +37,25 @@ async def execute(operation: Literal['enroll','tenant-switch','tenant-switch-cur
     from user_service.identity_wallet_bind import upsert_wallet_binding, get_wallet_binding
     if command.command_id is not None and operation != 'bind-wallet':
         raise HTTPException(422, 'Command ID is only supported for wallet binding')
+    from user_service.authority_routes import enabled
+    if operation in ('host-setup', 'host-scope', 'session-member'):
+        if set(command.model_dump(exclude_none=True)) - {'subject', 'tenant_id'}:
+            raise HTTPException(422, 'Membership accepts only subject and tenant')
+        if (command.tenant_id is None or not command.subject
+                or not command.subject.strip() or len(command.subject) > 512):
+            raise HTTPException(422, 'Verified subject and target tenant required')
+        if operation == 'session-member' and not enabled():
+            from user_service.identity_session_member import plane_session_member
+            member = await plane_session_member(command.subject, command.tenant_id, request.headers["authorization"])
+            return asdict(member) if member else None
     try:
         async with request.app.state.session_maker() as session:
             async with session.begin():
-                from user_service.authority_routes import enabled
                 if enabled() and operation in ('seed-operator','seed-host','provision-operator'):
                     # New authority comes only from the configured bootstrap.
                     # A login must never recreate legacy roles or memberships.
                     return None
                 if operation in ('host-setup', 'host-scope', 'session-member'):
-                    if set(command.model_dump(exclude_none=True)) - {'subject', 'tenant_id'}:
-                        raise HTTPException(422, 'Membership accepts only subject and tenant')
-                    if (command.tenant_id is None or not command.subject
-                            or not command.subject.strip() or len(command.subject) > 512):
-                        raise HTTPException(422, 'Verified subject and target tenant required')
                     if operation == 'host-scope':
                         from user_service.identity_host_setup import authorize_host_organization as authorize
                     elif operation == 'host-setup':
