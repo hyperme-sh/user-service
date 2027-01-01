@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-from user_service import key_facts
+from user_service import key_facts, plane_key_owner
 from user_service.plane_read import NO_STORE, unique_fields
 
 router = APIRouter()
@@ -207,12 +207,17 @@ async def scope(command: Scope, request: Request):
 
 @router.get("/key-authority/capabilities")
 async def capabilities(request: Request):
-    authorize(request, KEYS)
+    if plane_key_owner.production():
+        plane_key_owner.authenticate(request)
+    else:
+        authorize(request, KEYS)
     return JSONResponse({"api_key_authority_version": 1}, headers=NO_STORE)
 
 
 @router.post("/key-authority")
 async def key_authority(body: key_facts.Query, request: Request):
+    if plane_key_owner.production():
+        return await plane_key_owner.lookup(body, request)
     control = control_selection(body)
     credential = authorize(request, KEYS, tenant=CONTROL if control else TENANT)
     generation = CONTROL_GENERATION if control else "startup-v1"
