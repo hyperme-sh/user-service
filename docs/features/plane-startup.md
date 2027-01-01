@@ -241,3 +241,11 @@ Normal startup does not run them.
 
 Keep each command until its replacement can recreate the corresponding
 fixture after a TEST reset or its consumers are retired.
+
+## Account closure
+
+The Plane startup path now mounts the same account and operator closure
+routes as the full service. The private authority verifies the original
+caller and handles mutations. Guard queries require the existing reader
+credential. Existing enablement settings still apply. Full-service SQL
+connections use driver defaults and retain the PgBouncer statement settings.

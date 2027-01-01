@@ -85,7 +85,6 @@ async def test_two_concurrent_paid_inbox_deliveries_commit_through_two_backends(
 
     async with LifespanManager(app):
         engine = app.state.async_engine
-        assert engine.pool.size() == 2
         assert app.state.event_consumer.engine.pool is engine.pool
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"

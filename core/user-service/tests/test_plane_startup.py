@@ -148,3 +148,16 @@ def test_current_tenant_switch_uses_only_verified_subject(monkeypatch):
         for _ in range(6):
             assert client.post(path, json=body).status_code == 503
         assert len(calls) == 8
+
+
+def test_closure_routes_retain_owner_authorization(monkeypatch):
+    for name in ("DATABASE_URL", "DATABASE_URL_FILE", "DATABASE_URL_SECRET_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ACCOUNT_CLOSURE_ACTIONS_ENABLED", "false")
+    monkeypatch.setenv("ACCOUNT_CLOSURE_ENFORCEMENT_ENABLED", "false")
+    with TestClient(create_app()) as client:
+        for name in ("permit", "scope", "grant-scope", "financial-scope", "check"):
+            response = client.post("/api/v1/internal/account-lifecycle/" + name, json={})
+            assert response.status_code == 403
+        denied = client.post("/api/v1/me/account-closure", json={"confirmation": "CLOSE MY ACCOUNT"})
+        assert denied.status_code == 503 and "not enabled" in denied.json()["detail"]

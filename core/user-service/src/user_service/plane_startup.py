@@ -17,6 +17,7 @@ def create_app():
 
     from controlplane_api.version import router as version_router
 
+    from user_service.closure_proxy import read_router, router as closure_router
     from user_service.acl_membership import router as membership_router
     from user_service.plane_host_bans import router as bans_router
     from user_service.plane_host_setup import router as host_setup_router
@@ -25,6 +26,8 @@ def create_app():
     from user_service.plane_startup_owner import router as startup_router
 
     app.include_router(version_router)
+    app.include_router(closure_router, prefix="/api/v1")
+    app.include_router(read_router, prefix="/api/v1")
     app.include_router(context_router, prefix="/api/v1")
     app.include_router(startup_router, prefix="/api/v1/internal")
     app.include_router(host_setup_router, prefix="/api/v1/internal")
