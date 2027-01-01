@@ -8,8 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from user_service._startup_contract import load, fingerprint
 from user_service.startup_identity import reconcile, bind_broker, prepare_scope, one, StartupConflict
-from user_service.startup_identity import startup_scope_identity
-from user_service.scoped_authority import organization_member, tenant_network
+from user_service.startup_identity import startup_scope_identity, startup_organization_member
+from user_service.scoped_authority import tenant_network
 
 router = APIRouter(prefix='/internal/startup')
 
@@ -94,7 +94,7 @@ async def scope_route(command: ScopeCommand, request: Request):
             or organization not in {row['organization_id'] for row in binding['organizations'].values()}):
         return None
     async with request.app.state.session_maker() as db, db.begin():
-        member = await organization_member(db, command.tenant_id, command.organization_id, command.subject)
+        member = await startup_organization_member(db, command.tenant_id, command.organization_id, command.subject)
         if member is None:
             return None
         identity = await startup_scope_identity(db, command.tenant_id, command.subject)

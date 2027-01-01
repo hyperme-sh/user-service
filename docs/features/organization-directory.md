@@ -30,3 +30,19 @@ checks local authority first. Plane must then confirm the organization
 belongs to the tenant. A missing organization denies the grant and a
 directory failure returns 503. A network administrator still needs explicit
 purchase permission. Detail reads reuse the verified row.
+
+## Membership authority
+
+[Plane membership operations](https://github.com/hyperme-sh/plane/pull/272)
+serve scoped membership, billing selection and member administration.
+User validates the returned tenant, organization, subject and operation.
+Membership changes use the existing `PLANE_USER_MEMBERSHIP_WRITE_TOKEN`.
+Reads use the organization directory credential. User still checks actor
+status, bans and selected scope. The isolated registration fixture retains
+its separate setup checks. Full User remains outside staged TEST.
+
+See the [shared contract](https://github.com/hyperme-sh/docs/blob/main/architecture/organization-memberships.md).
+
+The legacy startup /scope endpoint reads only its own reconciled binding
+and enabled startup membership. Ordinary administration and billing never
+fall back to those rows.

@@ -291,3 +291,23 @@ async def startup_scope_identity(db,tenant,subject):
         from user_service._startup_contract import load
         config=load(Path(os.environ.get('STARTUP_IDENTITY_CONFIG_FILE','')))
         return (row['user_id'],'startup-v1',fingerprint(config))
+
+
+async def startup_organization_member(db, tenant, organization, subject):
+    """Read only the configured startup binding reconciled in this database."""
+    from user_service.scoped_authority import actor_active, scope
+
+    if not await actor_active(db, tenant, subject):
+        return None
+    async with scope(db, tenant):
+        return await one(db, """
+            SELECT m.user_id, m.role, m.can_purchase_leases
+            FROM startup_identity_bindings b
+            JOIN startup_organizations o ON o.tenant_id=b.tenant_id
+            JOIN organization_memberships m ON m.tenant_id=b.tenant_id
+              AND m.organization_id=o.organization_id AND m.user_id=b.user_id
+            JOIN users u ON u.id=b.user_id AND u.tenant_id=b.tenant_id
+            WHERE b.tenant_id=:tenant AND b.broker_subject=:subject
+              AND o.organization_id=:organization AND m.enabled
+              AND u.keycloak_sub=:subject AND u.is_active AND u.deleted_at IS NULL
+        """, {"tenant": tenant, "organization": organization, "subject": subject})
