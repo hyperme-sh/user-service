@@ -17,6 +17,7 @@ from user_service import key_facts
 from user_service.plane_read import NO_STORE, unique_fields
 
 router = APIRouter()
+startup_router = APIRouter()
 TENANT = "5554b4d4-13c6-56d8-82b5-8502cb6fa20f"
 PERSON = "994162c8-c946-59c5-8850-004b0dbe6e18"
 ORGANIZATION = uuid5(UUID(TENANT), "startup-nightly-organization:hyperme.sh")
@@ -151,17 +152,17 @@ async def person(operation, command, credential):
     return JSONResponse(expected, headers=NO_STORE)
 
 
-@router.post("/startup/reconcile")
+@startup_router.post("/startup/reconcile")
 async def reconcile(command: Command, request: Request):
     return await person("reconcile", command, authorize(request, WRITER))
 
 
-@router.post("/startup/status")
+@startup_router.post("/startup/status")
 async def status(command: Command, request: Request):
     return await person("status", command, authorize(request, WRITER, READER))
 
 
-@router.post("/startup/bind")
+@startup_router.post("/startup/bind")
 async def bind(command: Bind, request: Request):
     return await person("bind", command, authorize(request, BINDER))
 
@@ -196,13 +197,16 @@ async def membership(config, command, credential):
     return payload
 
 
-@router.post("/startup/scope")
+@startup_router.post("/startup/scope")
 async def scope(command: Scope, request: Request):
     credential = authorize(request, READER, tenant=CONTROL if control_selection(command) else TENANT)
     result = await membership(configuration(command.mapping_sha256), command, credential)
     if result:
         del result["startup_lease_id"]
     return JSONResponse(result, headers=NO_STORE)
+
+
+router.include_router(startup_router)
 
 
 @router.get("/key-authority/capabilities")

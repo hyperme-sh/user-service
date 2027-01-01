@@ -92,7 +92,40 @@ def staged(monkeypatch, tmp_path):
 
 
 def test_owner_replay_and_bound_scope(staged):
-    s = staged
+    check_owner_commands(staged, staged.client)
+
+
+def test_full_test_owner_uses_plane_without_local_database(staged, monkeypatch):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from user_service.app import create_app as full_app
+
+    app = full_app()
+    # Middleware can create a session, but any local SQL would fail without a bind.
+    app.state.session_maker = async_sessionmaker()
+    client = TestClient(app)
+    check_owner_commands(staged, client)
+    staged.replies.append(httpx.Response(503))
+    response = client.post(START + "reconcile", headers=bearer("writer"), json=staged.command)
+    assert response.status_code == 503
+    monkeypatch.delenv(owner.PLANE)
+    count = len(staged.calls)
+    response = client.post(START + "reconcile", headers=bearer("writer"), json=staged.command)
+    assert response.status_code == 503 and len(staged.calls) == count
+
+
+def test_test_mapping_cannot_use_local_owner_when_issuer_missing(staged, monkeypatch):
+    from user_service.app import create_app as full_app
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    monkeypatch.delenv("KEYCLOAK_ISSUER")
+    app = full_app()
+    app.state.session_maker = async_sessionmaker()
+    response = TestClient(app).post(START + "reconcile", headers=bearer("writer"), json=staged.command)
+    assert response.status_code == 503
+    assert not staged.calls
+
+
+def check_owner_commands(s, client):
     subject = s.bind["subject"]
     bound = dict(s.command, status="bound", person_id=subject, broker_subject=subject)
     for operation, caller, command, reply in [
@@ -102,7 +135,7 @@ def test_owner_replay_and_bound_scope(staged):
         ("scope", "reader", s.scope, s.grant),
     ]:
         s.replies.append(httpx.Response(200, json=dict(reply, startup_lease_id=None) if operation == "scope" else reply))
-        result = s.client.post(START + operation, headers=bearer(caller), json=command)
+        result = client.post(START + operation, headers=bearer(caller), json=command)
         assert result.status_code == 200, result.text
         assert result.json() == reply and result.headers["cache-control"] == "no-store"
         assert s.calls[-1] == (operation, command)
