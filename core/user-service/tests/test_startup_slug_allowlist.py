@@ -1,0 +1,24 @@
+"""Startup slug allowlist migration is forward-only and grandfathering-safe."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from sqlalchemy import text
+
+
+def test_startup_slug_allowlist_sql_grandfathers_existing_slugs():
+    sql = Path(__file__).resolve().parents[1].joinpath(
+        "src/user_service/startup_slug_allowlist.sql"
+    ).read_text(encoding="utf-8")
+    assert "SELECT DISTINCT slug FROM startup_organizations" in sql
+    assert "DROP CONSTRAINT IF EXISTS startup_organizations_slug_check" in sql
+    assert "DELETE" not in sql.upper()
+    assert "fyberlabs" not in sql
+    assert "tennesseewindage" not in sql
+
+
+def test_default_allowed_slugs_json_is_neutral():
+    from user_service.startup_slug_allowlist import default_allowed_slugs_path, _slug_doc
+
+    slugs = _slug_doc(default_allowed_slugs_path())
+    assert slugs == ["example", "hyperme.sh"]
