@@ -412,8 +412,18 @@ async def test_runtime_cannot_modify_bootstrap_authority(
         root.dispose()
 
 
+@pytest.fixture
+def unbound_wallet(monkeypatch):
+    from unittest.mock import AsyncMock
+    from user_service import plane_wallet
+
+    lookup = AsyncMock(return_value=None)
+    monkeypatch.setattr(plane_wallet, "lookup", lookup)
+    return lookup
+
+
 async def test_enrollment_reads_existing_capabilities_without_granting_roles(
-    empty_authority_owner, monkeypatch
+    empty_authority_owner, monkeypatch, unbound_wallet
 ):
     bootstrap(empty_authority_owner)
     monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
@@ -450,7 +460,8 @@ async def test_enrollment_reads_existing_capabilities_without_granting_roles(
                     requested=["host", "renter", "org_admin"],
                 )
                 assert result.granted == expected and "org_admin" in result.refused
-                assert result.org_admin is None
+                assert result.org_admin is None and result.wallet_address is None
+                unbound_wallet.assert_awaited_with(accounts[actor]["id"])
             assert await db.scalar(text("SELECT count(*) FROM api_keys")) == 0
             resolve.assert_awaited_once_with(tenant, accounts["host-owner"]["id"])
     finally:
@@ -458,7 +469,7 @@ async def test_enrollment_reads_existing_capabilities_without_granting_roles(
 
 
 @pytest.mark.parametrize("outcome", ["success", "wrong-organization", "unavailable", "renter-only", "not-host"])
-async def test_configured_host_grant_requires_exact_owner_reservation(empty_authority_owner, monkeypatch, outcome):
+async def test_configured_host_grant_requires_exact_owner_reservation(empty_authority_owner, monkeypatch, outcome, unbound_wallet):
     """Real configured membership and HTTP client; no live owner or shared writes."""
     import httpx
     from auth_service.host_binding_client import HttpHostBindingClient
