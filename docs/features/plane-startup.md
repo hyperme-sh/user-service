@@ -65,7 +65,7 @@ The caller uses `AUTH_IDENTITY_OWNER_TOKEN`. User sends `PLANE_USER_HOST_SETUP_T
 to Plane. Only the marketplace tenant is supported for these TEST requests.
 Setup returns the user ID. Scope also returns the bound organization ID.
 A missing grant returns null and a failed lookup returns 503. Neither path
-opens a local session. Non-TEST deployments keep their existing handlers.
+queries the local database. Non-TEST deployments keep their existing handlers.
 
 ## Signed TEST startup reads in full User
 

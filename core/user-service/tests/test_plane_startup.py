@@ -164,11 +164,12 @@ def test_closure_routes_retain_owner_authorization(monkeypatch):
 
 
 @pytest.mark.parametrize("operation", ["host-setup", "host-scope"])
-def test_full_test_host_reads_use_plane_without_a_session(monkeypatch, operation):
+def test_full_test_host_reads_use_plane_without_a_database(monkeypatch, operation):
     import json
     from uuid import uuid4
 
     import httpx
+    from sqlalchemy.ext.asyncio import async_sessionmaker
     from user_service.app import create_app as full_app
     from user_service.plane_host_setup import TENANT, TEST_ISSUER
     from user_service.registration_ban_fixture import SUBJECT
@@ -178,7 +179,10 @@ def test_full_test_host_reads_use_plane_without_a_session(monkeypatch, operation
     monkeypatch.setenv("AUTH_IDENTITY_OWNER_TOKEN", auth)
     monkeypatch.setenv("PLANE_USER_HOST_SETUP_TOKEN", plane)
     monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.invalid")
-    client = TestClient(full_app())
+    app = full_app()
+    # Middleware creates a session, but any database access must fail.
+    app.state.session_maker = async_sessionmaker()
+    client = TestClient(app)
     query = dict(tenant_id=TENANT, subject=str(uuid4()))
     path = "/api/v1/internal/identity/" + operation
     grant = dict(user_id=str(uuid4()), organization_id=str(uuid4()))
