@@ -27,8 +27,6 @@ auth_type = scram-sha-256
 auth_file = $config/users.txt
 admin_users = user_inbox
 pool_mode = transaction
-default_pool_size = 2
-reserve_pool_size = 0
 max_prepared_statements = 200
 pidfile = $config/pgbouncer.pid
 logfile = $config/pgbouncer.log
@@ -43,10 +41,8 @@ for attempt in {1..20}; do
         settings=$(psql -X -h 127.0.0.1 -p 6432 -U user_inbox -d pgbouncer -Atc 'SHOW CONFIG')
         awk -F'|' '
             $1 == "pool_mode" { transaction = ($2 == "transaction") }
-            $1 == "default_pool_size" { pool = ($2 == "2") }
-            $1 == "reserve_pool_size" { reserve = ($2 == "0") }
             $1 == "max_prepared_statements" { prepared = ($2 == "200") }
-            END { exit !(transaction && pool && reserve && prepared) }
+            END { exit !(transaction && prepared) }
         ' <<< "$settings"
         pgbouncer --version
         exit 0
