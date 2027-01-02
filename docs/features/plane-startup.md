@@ -82,6 +82,9 @@ With that exact TEST issuer, full User mounts the same four startup handlers
 as staged User. Reconciliation and scope use Plane's organization grants.
 A missing Plane credential or unavailable Plane service returns 503. A TEST
 mapping cannot select local reconciliation if the issuer is missing or differs.
+Direct reconciliation and broker binding also check the mapping and runtime
+issuer before opening a local scope. Either TEST issuer routes ownership to
+Plane, so these database helpers cannot create a second grant.
 Full User retains its own key authority routes. This change leaves the full
 TEST rollout disabled while other fixture and authority paths still use local data.
 

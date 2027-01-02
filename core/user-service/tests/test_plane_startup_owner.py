@@ -1,5 +1,6 @@
 """Staged User routes against a disposable Plane HTTP boundary."""
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4, uuid5
@@ -89,6 +90,21 @@ def staged(monkeypatch, tmp_path):
     with TestClient(create_app()) as client:
         yield SimpleNamespace(client=client, calls=calls, replies=replies, person=person, scope=scope,
                               grant=grant, query=query, command=command, bind=bind)
+
+
+@pytest.mark.parametrize("configured_test", [True, False])
+async def test_direct_startup_cannot_write_local_test_grants(staged, monkeypatch, configured_test):
+    from user_service.startup_identity import StartupConflict, bind_broker, reconcile
+
+    if configured_test:
+        config = startup.load(Path(os.environ["STARTUP_IDENTITY_CONFIG_FILE"]))
+        monkeypatch.delenv("KEYCLOAK_ISSUER")
+    else:
+        config = json.loads(Path(__file__).with_name("fixtures").joinpath("startup-identity.json").read_text())
+    with pytest.raises(StartupConflict, match="TEST startup requires Plane"):
+        await reconcile(None, config)
+    with pytest.raises(StartupConflict, match="TEST startup requires Plane"):
+        await bind_broker(None, config, owner.PERSON)
 
 
 def test_owner_replay_and_bound_scope(staged):
