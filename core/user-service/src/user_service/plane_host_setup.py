@@ -1,4 +1,4 @@
-"""Staged TEST identity reads for Host setup and current tenant selection."""
+"""TEST identity reads for Host setup and current tenant selection."""
 import asyncio
 import hmac
 import json
@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from user_service.plane_read import NO_STORE, unique_fields
 
 router = APIRouter(prefix="/identity")
+host_reads = APIRouter(prefix="/identity")
 TENANT = "8f8e8d8c-7b6a-4a59-8c3d-2e1f0a9b8c7d"
 
 
@@ -47,15 +48,23 @@ def unavailable():
 
 
 def authorize(request, tenant, subject, *, switch=False):
-    auth = os.getenv("AUTH_IDENTITY_OWNER_TOKEN", "")
-    host = os.getenv("PLANE_USER_HOST_SETUP_TOKEN", "")
-    current = os.getenv("PLANE_USER_TENANT_SWITCH_TOKEN", "")
-    if current and current in (host, auth):
-        raise unavailable()
-    plane = current if switch else host
-    if (os.getenv("KEYCLOAK_ISSUER") != TEST_ISSUER or auth == plane
-            or not all(re.fullmatch("[0-9a-f]{64}", key) for key in (auth, plane))):
-        raise unavailable()
+    if os.getenv("KEYCLOAK_ISSUER") != TEST_ISSUER:
+        raise HTTPException(503, "Invalid KEYCLOAK_ISSUER", headers=NO_STORE)
+    owner = "AUTH_IDENTITY_OWNER_TOKEN"
+    host = "PLANE_USER_HOST_SETUP_TOKEN"
+    current = "PLANE_USER_TENANT_SWITCH_TOKEN"
+    selected = current if switch else host
+    tokens = {}
+    for name in (owner, selected, host if switch else current):
+        value = os.getenv(name, "")
+        if not value and name not in (owner, selected):
+            continue
+        if not re.fullmatch("[0-9a-f]{64}", value):
+            raise HTTPException(503, f"Missing or invalid {name}", headers=NO_STORE)
+        if value in tokens:
+            raise HTTPException(503, f"{name} and {tokens[value]} must differ", headers=NO_STORE)
+        tokens[value] = name
+    auth, plane = os.environ[owner], os.environ[selected]
     headers = request.headers.getlist("authorization")
     if len(headers) != 1 or not hmac.compare_digest(headers[0].encode(), ("Bearer " + auth).encode()):
         raise HTTPException(401, "Auth credential required", headers=NO_STORE)
@@ -85,6 +94,10 @@ def checked_grant(grant):
 
 
 async def lookup(subject, token, *, switch=False):
+    from user_service.registration_ban_fixture import SUBJECT
+
+    if subject == SUBJECT:
+        return None
     operation = "tenant-switch-current" if switch else "host-setup"
     field = "grant" if switch else "membership"
     limit = 16384 if switch else 1024
@@ -95,6 +108,10 @@ async def lookup(subject, token, *, switch=False):
         if origin != "http://plane:8000" and (
                 url.scheme != "https" or not url.host or url.userinfo or url.path != "/" or url.query or url.fragment):
             raise ValueError()
+    except (ValueError, httpx.InvalidURL):
+        raise HTTPException(503, "Missing or invalid HYPERMESH_PLANE_URL or PLANE_SERVICE_URL",
+                            headers=NO_STORE) from None
+    try:
         headers = {"Authorization": "Bearer " + token, "X-Tenant-ID": TENANT, "Accept-Encoding": "identity"}
         async with asyncio.timeout(3), httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=3) as client:
             async with client.stream("POST", url.join("/api/v1/hypermesh/internal/user/" + operation),
@@ -122,11 +139,18 @@ async def lookup(subject, token, *, switch=False):
         raise unavailable() from None
 
 
+@host_reads.post("/host-setup")
 @router.post("/host-setup")
 async def setup(body: Setup, request: Request):
     token = authorize(request, body.tenant_id, body.subject)
     grant = await lookup(body.subject, token)
     return JSONResponse(None if grant is None else {"user_id": grant["user_id"]}, headers=NO_STORE)
+
+
+@host_reads.post("/host-scope")
+async def host_scope(body: Setup, request: Request):
+    token = authorize(request, body.tenant_id, body.subject)
+    return JSONResponse(await lookup(body.subject, token), headers=NO_STORE)
 
 
 @router.post("/enroll")

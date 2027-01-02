@@ -161,3 +161,63 @@ def test_closure_routes_retain_owner_authorization(monkeypatch):
             assert response.status_code == 403
         denied = client.post("/api/v1/me/account-closure", json={"confirmation": "CLOSE MY ACCOUNT"})
         assert denied.status_code == 503 and "not enabled" in denied.json()["detail"]
+
+
+@pytest.mark.parametrize("operation", ["host-setup", "host-scope"])
+def test_full_test_host_reads_use_plane_without_a_database(monkeypatch, operation):
+    import json
+    from uuid import uuid4
+
+    import httpx
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from user_service.app import create_app as full_app
+    from user_service.plane_host_setup import TENANT, TEST_ISSUER
+    from user_service.registration_ban_fixture import SUBJECT
+
+    auth, plane = "a" * 64, "b" * 64
+    monkeypatch.setenv("KEYCLOAK_ISSUER", TEST_ISSUER)
+    monkeypatch.setenv("AUTH_IDENTITY_OWNER_TOKEN", auth)
+    monkeypatch.setenv("PLANE_USER_HOST_SETUP_TOKEN", plane)
+    monkeypatch.setenv("HYPERMESH_PLANE_URL", "https://plane.invalid")
+    app = full_app()
+    # Middleware creates a session, but any database access must fail.
+    app.state.session_maker = async_sessionmaker()
+    client = TestClient(app)
+    query = dict(tenant_id=TENANT, subject=str(uuid4()))
+    path = "/api/v1/internal/identity/" + operation
+    grant = dict(user_id=str(uuid4()), organization_id=str(uuid4()))
+    replies = [grant, None, dict(grant, organization_id="bad")]
+    calls = []
+
+    def answer(request):
+        assert request.url == "https://plane.invalid/api/v1/hypermesh/internal/user/host-setup"
+        assert request.headers["Authorization"] == "Bearer " + plane
+        assert request.headers["X-Tenant-ID"] == TENANT
+        body = json.loads(request.content)
+        request_id = body.pop("request_id")
+        assert body == query and request_id not in calls
+        calls.append(request_id)
+        if not replies:
+            return httpx.Response(503)
+        return httpx.Response(200, json=dict(request_id=request_id, tenant_id=TENANT, membership=replies.pop(0)))
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(answer), **kw))
+    assert client.post(path, json=query).status_code == 401
+    client.headers["Authorization"] = "Bearer " + auth
+    assert client.post(path, json=dict(query, subject=SUBJECT)).json() is None
+    assert client.post(path, json=dict(query, tenant_id=str(uuid4()))).status_code == 403
+    assert not calls
+    result = client.post(path, json=query)
+    assert result.headers["cache-control"] == "no-store"
+    assert result.json() == (grant if operation == "host-scope" else {"user_id": grant["user_id"]})
+    assert client.post(path, json=query).json() is None
+    assert client.post(path, json=query).status_code == 503
+    assert client.post(path, json=query).status_code == 503
+    monkeypatch.delenv("HYPERMESH_PLANE_URL")
+    monkeypatch.delenv("PLANE_SERVICE_URL", raising=False)
+    assert "HYPERMESH_PLANE_URL" in client.post(path, json=query).json()["detail"]
+    monkeypatch.delenv("PLANE_USER_HOST_SETUP_TOKEN")
+    assert "PLANE_USER_HOST_SETUP_TOKEN" in client.post(path, json=query).json()["detail"]
+    assert client.post(path, json=query).status_code == 503
+    assert len(calls) == 4

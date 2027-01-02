@@ -132,7 +132,10 @@ def create_app(
     app.include_router(scope_adapter_router,prefix="/api/v1")
     from user_service._startup_contract import TEST_ISSUER
     if os.getenv("KEYCLOAK_ISSUER") == TEST_ISSUER:
+        from user_service.plane_host_setup import host_reads
         from user_service.plane_startup_owner import startup_router
+        # Register these exact paths before the generic identity operation.
+        app.include_router(host_reads, prefix="/api/v1/internal")
         app.include_router(startup_router, prefix="/api/v1/internal")
     else:
         from user_service.startup_routes import router as startup_router
