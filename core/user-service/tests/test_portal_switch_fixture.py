@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from user_service import portal_switch_fixture as fixture
+from historical_fixtures import portal_switch_fixture as fixture
 
 ACTIVATION = {
     "manifest_sha256": "a" * 64,

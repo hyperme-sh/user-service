@@ -31,27 +31,19 @@ async def lookup(body: Query, request: Request, response: Response):
             await session.execute(text('SET TRANSACTION READ ONLY'))
             await set_current_tenant_id_guc(session,body.tenant_id)
             if body.operation=='member':
-                is_fixture = body.subject == registration_ban_fixture.SUBJECT
-                if is_fixture and not registration_ban_fixture.configured_manifest():
+                if body.subject == registration_ban_fixture.SUBJECT:
                     return result
                 row=await get_tenant_membership_row(session,body.tenant_id,keycloak_sub=body.subject)
                 if row is not None and row.keycloak_sub==body.subject:
                     from user_service.authority_routes import enabled
-                    if is_fixture:
+                    ids=await get_tenant_role_group_ids(session,body.tenant_id,user_id=row.id,role='host')
+                    host=await get_active_tenant_role_member(session,body.tenant_id,keycloak_sub=body.subject,role='host')
+                    if enabled():
+                        from user_service.scoped_authority import actor_active
                         from user_service.identity_host_setup import authorize_host_setup
-                        host = await authorize_host_setup(body.subject, body.tenant_id, session)
-                        if host is None or host.user_id != row.id:
+                        if not await actor_active(session,body.tenant_id,body.subject):
                             return result
-                        ids = [registration_ban_fixture.GROUP]
-                    else:
-                        ids=await get_tenant_role_group_ids(session,body.tenant_id,user_id=row.id,role='host')
-                        host=await get_active_tenant_role_member(session,body.tenant_id,keycloak_sub=body.subject,role='host')
-                        if enabled():
-                            from user_service.scoped_authority import actor_active
-                            from user_service.identity_host_setup import authorize_host_setup
-                            if not await actor_active(session,body.tenant_id,body.subject):
-                                return result
-                            host=await authorize_host_setup(body.subject,body.tenant_id,session)
+                        host=await authorize_host_setup(body.subject,body.tenant_id,session)
                     result.member=Member(id=row.id,email=row.email or '',is_active=bool(row.is_active),
                         keycloak_sub=row.keycloak_sub,group_ids=list(ids),host_group=host is not None)
             else:

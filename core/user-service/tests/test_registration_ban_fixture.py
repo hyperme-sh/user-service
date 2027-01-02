@@ -10,7 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from test_fixture_bootstrap import MANIFEST, bootstrap
-from user_service import registration_ban_fixture as fixture
+from historical_fixtures import registration_ban_fixture as fixture
 from user_service.host_authority import router as facts
 from user_service.identity_api import router as identity
 from user_service.scope_adapter import router as scope_facts
@@ -102,7 +102,7 @@ async def command(app, operation, subject=fixture.SUBJECT, tenant=CONTEXT["tenan
     return response.json()
 
 
-async def test_fixture_member_resolves_to_only_the_permanently_banned_group(installed, monkeypatch):
+async def test_retired_probe_has_no_host_authority_even_with_old_grants(installed, monkeypatch):
     app = installed
 
     async def tenant_status(query, caller, **options):
@@ -120,23 +120,15 @@ async def test_fixture_member_resolves_to_only_the_permanently_banned_group(inst
 
     monkeypatch.setattr("user_service.plane_host_tenant.plane_post", tenant_status)
     assert (await fact(app, "tenant-active", {})).json()["active"] is True
-    assert await command(app, "host-setup") == {"user_id": str(fixture.MEMBER)}
-    assert await command(app, "host-scope") == {
-        "user_id": str(fixture.MEMBER), "organization_id": str(fixture.ORG),
-    }
+    assert await command(app, "host-setup") is None
+    assert await command(app, "host-scope") is None
     org = await app.client.post(AUTHORITY + "/organization",
         headers={"Authorization": f"Bearer {app.purpose_key}", "X-Tenant-ID": str(fixture.TENANT)},
         json={**CONTEXT, "subject": fixture.SUBJECT, "request_id": str(uuid.uuid4())})
-    assert org.status_code == 200
-    assert org.json()["organization_id"] == str(fixture.ORG)
-    member = (await fact(app, "member", {"subject": fixture.SUBJECT})).json()["member"]
-    assert member == {
-        "id": str(fixture.MEMBER), "email": fixture.EMAIL, "keycloak_sub": fixture.SUBJECT,
-        "is_active": True, "host_group": True, "group_ids": [str(fixture.GROUP)],
-    }
-    # Plane #396 uses both user IDs and the member's exact group inventory.
-    users = [member["id"], member["keycloak_sub"]]
-    assert (await fact(app, "bans", {"users": users, "groups": member["group_ids"]})).json()["banned"] is True
+    assert org.status_code == 403
+    assert (await fact(app, "member", {"subject": fixture.SUBJECT})).json()["member"] is None
+    users = [str(fixture.MEMBER), fixture.SUBJECT]
+    assert (await fact(app, "bans", {"users": users, "groups": [str(fixture.GROUP)]})).json()["banned"] is True
     assert (await fact(app, "bans", {"users": users})).json()["banned"] is False
     assert await command(app, "session-member") is None
     ordinary = await app.client.post("/api/v1/internal/organization-authority/check",
@@ -165,7 +157,7 @@ async def test_fixture_scope_and_ordinary_host_bans_are_independent(installed):
         """), {"id": uuid.uuid4(), "tenant": fixture.TENANT, "user": uuid.UUID(other["id"])})
     assert await command(app, "host-setup", subject=POSITIVE) is None
     assert (await fact(app, "member", {"subject": POSITIVE})).json()["member"] is None
-    assert await command(app, "host-setup") == {"user_id": str(fixture.MEMBER)}
+    assert await command(app, "host-setup") is None
 
 
 @pytest.mark.parametrize("change", ["lifted", "wrong-group", "shared-group", "ordinary-grant"])

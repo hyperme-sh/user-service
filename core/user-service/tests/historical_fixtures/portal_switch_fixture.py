@@ -1,12 +1,9 @@
 """Reconcile the two ordinary memberships for the dedicated Portal TEST account."""
 
-import json
-import os
 import re
-import sys
 from uuid import UUID
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from user_service.fixture_bootstrap import identifier
 from user_service.fixture_topology import scope
@@ -94,23 +91,3 @@ def provision(engine, activation, observation):
                     VALUES(:tenant,:organization,:member,'member',false,true)
                 """), params)
     return {"subject": str(SUBJECT), "organizations": activation["organizations"]}
-
-
-def main():
-    if os.environ.get("USER_TEST_PORTAL_SWITCH_ENABLED") != "1":
-        raise ValueError("Explicit TEST Portal switch configuration required")
-    payload = json.loads(sys.stdin.buffer.read(4097))
-    if set(payload) != {"activation", "observation"}:
-        raise ValueError("Expected the declared identity and active TEST generation")
-    engine = create_engine(os.environ["USER_FIXTURE_DATABASE_URL"])
-    try:
-        print(json.dumps(provision(engine, payload["activation"], payload["observation"])))
-    finally:
-        engine.dispose()
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    except Exception:
-        raise SystemExit("User-owned TEST Portal switch provisioning refused") from None
