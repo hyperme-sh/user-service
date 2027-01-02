@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from user_service._startup_contract import TEST_ISSUER
-from user_service.identity_api import Command, authenticate
+from user_service.identity_command import Command, authenticate
 from user_service.identity_wallet_bind import normalize_wallet_address
 from user_service.plane_read import NO_STORE, plane_post
 
