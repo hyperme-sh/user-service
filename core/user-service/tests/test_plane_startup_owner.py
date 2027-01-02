@@ -333,3 +333,25 @@ def test_control_key_is_current_member_only(staged, full):
         assert s.client.post(KEY, headers=headers, json=query).status_code == 503
     s.replies.append(httpx.Response(200, content="null"))
     assert s.client.post(KEY, headers=headers, json=query).status_code == 403
+
+
+def test_production_authority_binds_snapshot(staged, monkeypatch):
+    monkeypatch.setenv("KEYCLOAK_ISSUER", "https://issuer.example/realms/controlplane")
+    monkeypatch.setenv("API_KEYS_AUTHORITY_GENERATION", "production-v1")
+    monkeypatch.setenv("API_KEYS_AUTHORITY_MANIFEST_SHA256", staged.query["manifest_sha256"])
+    headers = {**bearer(SECRET), "X-Tenant-ID": owner.TENANT}
+    query = dict(staged.query, generation="production-v1")
+    flags = dict(admin=True, readable=True, purchase=False)
+
+    async def snapshot(body, caller, **kwargs):
+        assert kwargs["operation"] == "key-owner"
+        assert kwargs["token_env_var"] == "PLANE_USER_ORG_DIRECTORY_TOKEN"
+        return {**body, **flags}
+
+    monkeypatch.setattr(owner.plane_key_owner, "plane_post", snapshot)
+    assert staged.client.post(KEY, headers=headers, json=staged.query).status_code == 403
+    assert staged.client.post(KEY, headers=headers, json=query).json()["allowed"] is False
+    flags["purchase"] = True
+    assert staged.client.post(KEY, headers=headers, json=query).json()["allowed"] is True
+    flags["request_id"] = str(uuid4())
+    assert staged.client.post(KEY, headers=headers, json=query).status_code == 503
