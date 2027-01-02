@@ -1,6 +1,9 @@
 """Purpose-authenticated, read-only current key-owner authority facts."""
 from datetime import UTC, datetime
+import os
 import uuid
+
+from controlplane_identity.startup import TEST_ISSUER
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from user_service.key_facts import Query, authenticate
@@ -30,6 +33,12 @@ async def lookup(body: Query,request: Request,response: Response):
     response.headers['Cache-Control']='no-store'
     if request.headers.get('X-Tenant-ID')!=str(body.tenant_id):
         raise HTTPException(403,'Tenant differs from the key authority query')
+    if body.generation == "startup-v1":
+        from user_service import plane_startup_owner
+        # A missing or incorrect issuer must never send the fixed TEST owner
+        # back to local grants. Plane's startup handler validates the issuer.
+        if os.getenv("KEYCLOAK_ISSUER") == TEST_ISSUER or str(body.tenant_id) == plane_startup_owner.TENANT:
+            return await plane_startup_owner.key_authority(body, request)
     async with request.app.state.session_maker() as session,session.begin():
         await session.execute(text('SET TRANSACTION READ ONLY'))
         if body.generation == 'startup-v1':

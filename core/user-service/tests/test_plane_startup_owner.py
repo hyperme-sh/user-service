@@ -173,28 +173,55 @@ def test_upstream_disagreement_never_returns_private_data(staged):
         assert result.status_code == 503 and "private" not in result.text
 
 
-def test_key_authority_reads_current_scope_each_time(staged):
+@pytest.mark.parametrize("full", [False, True], ids=["staged", "full"])
+def test_key_authority_reads_current_scope_each_time(staged, full):
     s = staged
+    client = full_user_client() if full else s.client
     headers = {**bearer(SECRET), "X-Tenant-ID": owner.TENANT}
-    assert s.client.get(KEY + "/capabilities", headers=bearer(SECRET)).json() == {"api_key_authority_version": 1}
+    assert client.get(KEY + "/capabilities", headers=bearer(SECRET)).json() == {"api_key_authority_version": 1}
     for operation, lease, allowed in [("mint", owner.LEASE, True), ("use", None, False),
-                                      ("use", owner.LEASE, True), ("read", None, True)]:
+                                      ("use", owner.LEASE, True), ("manage", owner.LEASE, True),
+                                      ("manage", None, False), ("read", None, True)]:
         query = dict(s.query, operation=operation, purpose=None if operation == "read" else "renter")
         s.replies.append(httpx.Response(200, json=dict(s.grant, startup_lease_id=lease)))
-        response = s.client.post(KEY, headers=headers, json=query)
+        response = client.post(KEY, headers=headers, json=query)
         assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
         body = response.json()
         observed = body.pop("observed_at")
         assert observed
         assert body == dict(query, allowed=allowed, org_admin=True)
         assert s.calls[-1] == ("scope", s.scope)
+    s.replies.append(httpx.Response(200, json=dict(s.grant, role="member", startup_lease_id=owner.LEASE)))
+    denied = client.post(KEY, headers=headers, json=s.query).json()
+    assert denied["allowed"] is False and denied["org_admin"] is False
     for wrong in [dict(s.grant, user_id=str(uuid4())), dict(s.grant, can_purchase=True),
                   dict(s.grant, startup_lease_id=str(uuid4())),
                   dict(s.grant, manifest_sha256="0" * 64)]:
         s.replies.append(httpx.Response(200, json={"startup_lease_id": None, **wrong}))
-        assert s.client.post(KEY, headers=headers, json=s.query).status_code == 503
+        assert client.post(KEY, headers=headers, json=s.query).status_code == 503
     s.replies.append(httpx.Response(200, content="null"))
-    assert s.client.post(KEY, headers=headers, json=s.query).status_code == 403
+    assert client.post(KEY, headers=headers, json=s.query).status_code == 403
+
+
+def full_user_client():
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from user_service.app import create_app as full_app
+
+    app = full_app()
+    app.state.session_maker = async_sessionmaker()
+    return TestClient(app)
+
+
+def test_full_user_startup_key_refusals(staged, monkeypatch):
+    client = full_user_client()
+    headers = {**bearer(SECRET), "X-Tenant-ID": owner.TENANT}
+    for change in (dict(purpose="service"), dict(subject=str(uuid4())), dict(scopes=["admin"])):
+        assert client.post(KEY, headers=headers, json=dict(staged.query, **change)).status_code == 403
+    monkeypatch.delenv("KEYCLOAK_ISSUER")
+    assert client.post(KEY, headers=headers, json=staged.query).status_code == 503
+    monkeypatch.setenv("KEYCLOAK_ISSUER", "https://other.invalid")
+    assert client.post(KEY, headers=headers, json=staged.query).status_code == 503
+    assert not staged.calls
 
 
 def test_key_refusals_do_not_query_plane(staged):

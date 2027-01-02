@@ -105,12 +105,14 @@ person, subject, organization or mapping cannot authorize a session.
 
 Plane sends its separate `API_KEYS_AUTHORITY_TOKEN_FILE` credential
 (64 lowercase hexadecimal characters in a private file) and `X-Tenant-ID`
-to `POST /api/v1/internal/key-authority`. User reads the current organization
+to `POST /api/v1/internal/key-authority`. For the fixed TEST owner,
+full and staged User both read the current organization
 membership from Plane on each request. Only the declared owner's
 `startup-v1` organization selection can read the inventory for the selected organization.
 Mint, use and management require a current admin membership in the
 declared hyperme.sh organization and the existing ended TEST lease.
-Prepare that lease before issuing the key. User strips the private lease
+A missing or incorrect TEST issuer cannot fall back to a local startup grant
+for this tenant. Prepare that lease before issuing the key. User strips the private lease
 field from Auth scope responses and refuses purchase-enabled memberships. No network,
 service or deployment key permissions are available here. The staged
 process still reports partial readiness.
