@@ -44,7 +44,6 @@ from controlplane_db.models import (
     Tenant,
     User,
     UserGroupMembership,
-    UserWalletBinding,
 )
 
 from auth_service.schemas import AuthMeResponse
@@ -242,15 +241,10 @@ async def _require_tenant(session: AsyncSession, tenant_id: uuid.UUID) -> Tenant
     return tenant
 
 
-async def _bound_wallet(
-    session: AsyncSession, keycloak_sub: str
-) -> str | None:
-    found = await session.execute(
-        select(UserWalletBinding.wallet_address).where(
-            UserWalletBinding.keycloak_sub == keycloak_sub
-        )
-    )
-    return found.scalar_one_or_none()
+async def _bound_wallet(keycloak_sub: str) -> str | None:
+    from user_service.plane_wallet import lookup
+    binding = await lookup(keycloak_sub)
+    return binding["wallet_address"] if binding else None
 
 
 async def _select_role(
@@ -477,7 +471,7 @@ async def grant_held_roles(
         # its own transaction. Never wait on owner HTTP while holding that lock.
         host_org_id = await host_binding_client().resolve(tenant_id, user.sub)
         await _lock_host_identity(session, tenant_id, user.sub)
-    wallet = await _bound_wallet(session, user.sub)
+    wallet = await _bound_wallet(user.sub)
 
     group_role = await _get_or_create_role(session, tenant_id, _GROUP_ROLE_NAME)
     member: User | None = None
@@ -571,6 +565,6 @@ async def configured_enrollment(session,user,tenant_id,requested):
         if bound != host.organization_id:
             raise EnrollmentError("Host organization owner differs from configured authority")
     return EnrollmentGrantResult(granted=granted,refused=refused,
-        wallet_address=await _bound_wallet(session,user.sub),
+        wallet_address=await _bound_wallet(user.sub),
         renter=RenterGrant(True,GROUP_RENTER,None,True,True,True) if HELD_RENTER in granted else None,
         host=HostGrant(host.organization_id,GROUP_HOST,False) if HELD_HOST in granted else None)

@@ -264,7 +264,7 @@ and [shared publisher #20](https://github.com/hyperme-sh/.github/pull/20).
 
 ### Retried wallet binding commands
 
-Auth may send `command_id` (UUID) on `bind-wallet`. User commits the wallet
+Auth may send `command_id` (UUID) on `bind-wallet`. Plane commits the wallet
 binding and the command's result together. Repeating that ID with the same
 payload returns the original result; a different payload is rejected. A
 rejected binding is also recorded so a delayed retry cannot change the decision.
@@ -272,7 +272,7 @@ Responses contain `command_id`, `status` (`applied` or `rejected`) and either
 `binding` or `detail`. Existing callers without an ID retain their response shape.
 
 Plane migration 0078 provisions `user_wallet_commands`. User no longer ships
-a standalone wallet schema installer. The existing full worker still requires
-the table in its database until wallet writes move to Plane over HTTP.
+a standalone wallet schema installer. All User workers use Plane over HTTPS
+for binding, replay and lookup.
 Command results are durable, contain no signatures and must remain for as long
 as Auth can retry a command. Do not remove them as part of nonce expiry cleanup.

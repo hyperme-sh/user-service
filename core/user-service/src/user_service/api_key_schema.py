@@ -7,7 +7,7 @@ from importlib.resources import files
 
 from sqlalchemy import text
 
-BASELINE = '440fb48049959f5b3a8338ec0ba21e32b91e6ec23628e5bcc7191092b12b2e03'
+BASELINE = '829629fee10adf77e7e04382977b8eaf6e1bdf1676281fc196fa382ea3adc9ae'
 REVISION = '0001_api_key_authority'
 SCHEMA_RESOURCES = (
     (REVISION, 'api_key_schema.sql'),

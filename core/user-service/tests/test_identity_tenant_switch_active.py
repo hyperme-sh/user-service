@@ -48,7 +48,7 @@ def owner_switch_schema(postgres_sync_url, request):
     owner = create_engine(make_url(postgres_sync_url).set(username=name,password=password))
     try:
         ddl = Path(__file__).with_name('fixtures').joinpath('owner-schema.sql').read_bytes()
-        assert hashlib.sha256(ddl).hexdigest() == 'b1e0e5c3ddc1688a442c6c82b20af66951a1edff8eeaa8b330bfb5e916143fe4'
+        assert hashlib.sha256(ddl).hexdigest() == 'eae95faa95e8eb9fbcbc02ff1e8a581ffd05bf3a088a8b964ff534a50c54382a'
         migrate(owner, revision='0001_owner_schema', ddl=ddl.decode())
         yield postgres_sync_url, name
     finally:

@@ -137,6 +137,8 @@ def create_app(
     else:
         from user_service.startup_routes import router as startup_router
         app.include_router(startup_router, prefix="/api/v1")
+    from user_service.plane_wallet import router as wallet_router
+    app.include_router(wallet_router, prefix="/api/v1")
     from user_service.identity_api import router as identity_router
     app.include_router(identity_router,prefix="/api/v1")
     from user_service.acl_membership import router as acl_membership_router

@@ -72,12 +72,17 @@ async def plane_post(query, caller, *, operation, token_env_var, unavailable, er
     token = plane_credential(token_env_var, unavailable)
     try:
         url = plane_url(operation, token_env_var, test_registration)
+    except (ValueError, httpx.InvalidURL):
+        if operation in ("wallet-binding", "wallet-binding/bind"):
+            unavailable = "Missing or invalid HYPERMESH_PLANE_URL or PLANE_SERVICE_URL"
+        raise HTTPException(503, unavailable, headers=NO_STORE) from None
+    try:
         if caller == "Bearer " + token:
             raise ValueError()
         headers = {"Authorization": "Bearer " + token, "Accept-Encoding": "identity"}
         if operation == "tenant-profiles":
             headers["X-Tenant-IDs"] = ",".join(query["tenant_ids"])
-        else:
+        elif operation not in ("wallet-binding", "wallet-binding/bind"):
             headers["X-Tenant-ID"] = query["tenant_id"]
         if operator_session is not None:
             allowed = {

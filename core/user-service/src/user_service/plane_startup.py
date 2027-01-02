@@ -26,6 +26,8 @@ def create_app():
     from user_service.plane_startup_owner import router as startup_router
 
     app.include_router(version_router)
+    from user_service.plane_wallet import router as wallet_router
+    app.include_router(wallet_router, prefix="/api/v1")
     app.include_router(closure_router, prefix="/api/v1")
     app.include_router(read_router, prefix="/api/v1")
     app.include_router(context_router, prefix="/api/v1")
