@@ -10,11 +10,10 @@ router = APIRouter(prefix='/internal/identity')
 
 
 @router.post('/{operation}',dependencies=[Depends(authenticate)])
-async def execute(operation: Literal['enroll','tenant-switch','tenant-switch-current','host-setup','host-scope','session-member','bind-wallet','get-wallet','seed-operator','seed-host','provision-operator'], command: Command, request: Request):
+async def execute(operation: Literal['enroll','tenant-switch','tenant-switch-current','host-setup','host-scope','session-member','seed-operator','seed-host','provision-operator'], command: Command, request: Request):
     from user_service.identity_enrollment import grant_held_roles
     from user_service.identity_tenant_switch import authorize_tenant_switch
-    from user_service.identity_wallet_bind import upsert_wallet_binding, get_wallet_binding
-    if command.command_id is not None and operation != 'bind-wallet':
+    if command.command_id is not None:
         raise HTTPException(422, 'Command ID is only supported for wallet binding')
     from user_service.authority_routes import enabled
     if operation in ('host-setup', 'host-scope', 'session-member'):
@@ -66,20 +65,6 @@ async def execute(operation: Literal['enroll','tenant-switch','tenant-switch-cur
                         if command.tenant_id is None:
                             raise HTTPException(422,'Target tenant required')
                         result = await authorize_tenant_switch(command.user,command.tenant_id,session)
-                else:
-                    if not command.subject:
-                        raise HTTPException(422,'Verified subject required')
-                    if operation == 'get-wallet':
-                        result = await get_wallet_binding(session,command.subject)
-                    else:
-                        if not command.wallet_address:
-                            raise HTTPException(422,'Verified wallet required')
-                        if command.command_id is not None:
-                            from user_service.wallet_command import apply
-                            return await apply(session, command_id=command.command_id,
-                                               subject=command.subject, email=command.email,
-                                               wallet_address=command.wallet_address)
-                        result = await upsert_wallet_binding(session,keycloak_sub=command.subject,email=command.email,wallet_address=command.wallet_address)
                 return None if result is None else asdict(result)
     except ValueError as exc:
         raise HTTPException(409,str(exc)) from exc
@@ -103,12 +88,3 @@ async def tenant_domain(request: Request, host: str):
         tenant=(await session.execute(select(Tenant.id).where(or_(*conditions),Tenant.is_active.is_(True)))).scalar_one_or_none()
         if tenant is None:raise HTTPException(404,'Tenant hostname unavailable')
         return {'tenant_id':str(tenant)}
-
-
-@router.get('/wallet-command-contract', dependencies=[Depends(authenticate)])
-async def wallet_command_contract(request: Request):
-    from sqlalchemy import text
-    async with request.app.state.session_maker() as session:
-        if await session.scalar(text("SELECT to_regclass('user_wallet_commands')")) is None:
-            return {'wallet_command_version': 0}
-    return {'wallet_command_version': 1}

@@ -1,13 +1,12 @@
-"""TEST identity wallet operations backed by the private Plane listener."""
+"""Identity wallet operations backed by the private Plane listener."""
 from datetime import datetime
 import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from user_service._startup_contract import TEST_ISSUER
 from user_service.identity_command import Command, authenticate
-from user_service.identity_wallet_bind import normalize_wallet_address
+from eth_utils import is_hex_address, to_checksum_address
 from user_service.plane_read import NO_STORE, plane_post
 
 READ = "PLANE_USER_WALLET_READ_TOKEN"
@@ -16,17 +15,26 @@ UNAVAILABLE = "Wallet authority unavailable"
 router = APIRouter(prefix="/internal/identity", dependencies=[Depends(authenticate)])
 
 
-def active():
-    return os.getenv("KEYCLOAK_ISSUER") == TEST_ISSUER
+def normalize_wallet_address(value):
+    if not isinstance(value, str) or not is_hex_address(value):
+        raise ValueError()
+    return to_checksum_address(value)
 
 
 def unavailable():
     return HTTPException(503, UNAVAILABLE, headers=NO_STORE)
 
 
-def credentials():
-    read, write, auth = (os.getenv(name, "").strip() for name in (READ, WRITE, "AUTH_IDENTITY_OWNER_TOKEN"))
-    return active() and all((read, write, auth)) and len({read, write, auth}) == 3
+def configuration_error():
+    tokens = {}
+    for name in (READ, WRITE, "AUTH_IDENTITY_OWNER_TOKEN"):
+        value = os.getenv(name, "").strip()
+        if not value:
+            return f"Missing {name}"
+        if value in tokens:
+            return f"{name} and {tokens[value]} must differ"
+        tokens[value] = name
+    return None
 
 
 def checked_binding(value, subject):
@@ -44,8 +52,8 @@ def checked_binding(value, subject):
 
 
 async def exchange(query, caller, *, write=False):
-    if not credentials():
-        raise unavailable()
+    if error := configuration_error():
+        raise HTTPException(503, error, headers=NO_STORE)
     reply = await plane_post(
         query, caller, operation="wallet-binding/bind" if write else "wallet-binding",
         token_env_var=WRITE if write else READ, unavailable=UNAVAILABLE, max_bytes=16384,
@@ -65,7 +73,7 @@ async def lookup(subject, caller=None):
 
 @router.get("/wallet-command-contract")
 def contract():
-    return JSONResponse({"wallet_command_version": int(credentials())}, headers=NO_STORE)
+    return JSONResponse({"wallet_command_version": int(configuration_error() is None)}, headers=NO_STORE)
 
 
 @router.post("/get-wallet")

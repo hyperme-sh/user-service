@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from user_service import plane_wallet as wallet
+from user_service._startup_contract import TEST_ISSUER
 from user_service.identity_enrollment import _bound_wallet
 
 ROOT = "/api/v1/internal/identity/"
@@ -19,7 +20,7 @@ def plane(monkeypatch):
     for key in ("DATABASE_URL", "DATABASE_URL_FILE", "DATABASE_URL_SECRET_FILE"):
         monkeypatch.delenv(key, raising=False)
     for key, value in {"AUTH_IDENTITY_OWNER_TOKEN": "auth", wallet.READ: "read", wallet.WRITE: "write",
-                       "KEYCLOAK_ISSUER": wallet.TEST_ISSUER, "HYPERMESH_PLANE_URL": "https://plane.invalid"}.items():
+                       "KEYCLOAK_ISSUER": TEST_ISSUER, "HYPERMESH_PLANE_URL": "https://plane.invalid"}.items():
         monkeypatch.setenv(key, value)
     replies = []
 
@@ -38,8 +39,10 @@ def plane(monkeypatch):
     assert replies == []
 
 
-@pytest.mark.parametrize("full", [False, True])
+@pytest.mark.parametrize("full", [False, True, "other-issuer"])
 def test_identity_wallet(plane, full, monkeypatch):
+    if full == "other-issuer":
+        monkeypatch.setenv("KEYCLOAK_ISSUER", "https://issuer.invalid")
     if full:
         from user_service.app import create_app
     else:
@@ -74,10 +77,19 @@ def test_identity_wallet(plane, full, monkeypatch):
             if status == 200:
                 assert reply.json() == (rejected if value["status"] == "rejected" else result if command else BINDING)
     monkeypatch.setenv(wallet.WRITE, "read")
-    assert client.post(bind, json=payload).status_code == 503
+    response = client.post(bind, json=payload)
+    assert response.status_code == 503
+    assert wallet.WRITE in response.text and wallet.READ in response.text
+    monkeypatch.setenv(wallet.WRITE, "write")
+    for name in (wallet.READ, wallet.WRITE, "AUTH_IDENTITY_OWNER_TOKEN", "HYPERMESH_PLANE_URL"):
+        with monkeypatch.context() as env:
+            env.delenv(name)
+            env.delenv("PLANE_SERVICE_URL", raising=False)
+            response = client.post(get, json=query)
+            assert response.status_code == 503 and name in response.json()["detail"]
 
 
 async def test_enrollment_wallet(plane):
     query = dict(subject="alice")
     plane.append(("wallet-binding", query, dict(query, binding=BINDING)))
-    assert await _bound_wallet(None, "alice") == ADDRESS
+    assert await _bound_wallet("alice") == ADDRESS

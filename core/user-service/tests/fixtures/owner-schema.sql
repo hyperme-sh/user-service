@@ -67,24 +67,6 @@ CREATE TABLE tenants (
 ;
 
 
-CREATE TABLE user_wallet_bindings (
-	id UUID NOT NULL,
-	created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
-	updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
-	keycloak_sub VARCHAR(512) NOT NULL,
-	email VARCHAR(512),
-	wallet_address VARCHAR(42) NOT NULL,
-	bound_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
-	PRIMARY KEY (id)
-)
-
-;
-
-CREATE UNIQUE INDEX uq_user_wallet_bindings_address ON user_wallet_bindings (wallet_address);
-
-CREATE UNIQUE INDEX uq_user_wallet_bindings_sub ON user_wallet_bindings (keycloak_sub);
-
-
 CREATE TABLE account_closure_requests (
 	tenant_id UUID NOT NULL,
 	subject VARCHAR(512) NOT NULL,

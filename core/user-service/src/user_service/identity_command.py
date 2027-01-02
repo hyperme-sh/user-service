@@ -22,7 +22,7 @@ class Command(BaseModel):
 
 def authenticate(request: Request):
     expected = os.environ.get('AUTH_IDENTITY_OWNER_TOKEN','')
-    if not expected:
-        raise HTTPException(503,'Identity command credential is not configured')
+    if not expected.strip():
+        raise HTTPException(503,'AUTH_IDENTITY_OWNER_TOKEN is not configured')
     if not hmac.compare_digest(request.headers.get('Authorization','').encode(),('Bearer '+expected).encode()):
         raise HTTPException(401,'Auth-service identity credential required')

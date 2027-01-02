@@ -53,7 +53,7 @@ def render_sql(role, database, *, test_retention=False, canonical_test=False):
             (
                 "GRANT SELECT, DELETE ON user_owner.user_preferences, user_owner.user_password_resets, "
                 "user_owner.user_magic_links, user_owner.user_group_memberships, user_owner.user_passkeys, "
-                f"user_owner.user_passkey_challenges, user_owner.user_wallet_bindings TO {target};"
+                f"user_owner.user_passkey_challenges TO {target};"
             ),
             "COMMIT;",
         )) + "\n"
