@@ -1,8 +1,9 @@
 """Scoped person and organization reconciliation; callers own the transaction."""
 import json
+import os
 import uuid
 from sqlalchemy import text
-from user_service._startup_contract import validate, fingerprint, InvalidBinding
+from user_service._startup_contract import TEST_ISSUER, validate, fingerprint, InvalidBinding
 from controlplane_tenancy.tenant_guc import set_current_tenant_id_guc
 
 
@@ -107,6 +108,8 @@ async def refresh_stored_sea(db, config, binding):
 
 async def prepare_scope(db, config):
     config=validate(config)
+    if TEST_ISSUER in (config['owner']['broker']['issuer'], os.getenv('KEYCLOAK_ISSUER')):
+        raise StartupConflict('TEST startup requires Plane')
     if any(o['tenant_id'] != config['owner']['tenant_id'] for o in config['binding']['organizations'].values()):
         raise StartupConflict('Organization scopes must belong to the configured owner tenant')
     tenant = uuid.UUID(config['owner']['tenant_id'])

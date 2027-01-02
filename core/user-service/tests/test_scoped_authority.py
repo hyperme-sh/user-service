@@ -866,7 +866,7 @@ async def test_startup_concurrent_creation_and_broker_replay(startup):
             assert await startup_organization_member(db, s.tenant, org_id, result['person_id']) is None
 
 
-async def test_test_oidc_startup_extends_the_sealed_schema_and_pins_the_subject(startup, monkeypatch):
+async def test_test_oidc_startup_cannot_populate_local_memberships(startup, monkeypatch):
     from user_service._startup_contract import binding_fingerprint
     from user_service.startup_github_fixture import require_test_owner
     from user_service.startup_identity import bind_broker, reconcile, StartupConflict
@@ -892,15 +892,12 @@ async def test_test_oidc_startup_extends_the_sealed_schema_and_pins_the_subject(
                            broker={'issuer': 'https://auth.test.hyperme.sh/realms/controlplane',
                                    'audience': 'startup-client'})
     async with s.maker() as db, db.begin():
-        result = await reconcile(db, config)
-        assert result['person_id'] == canonical
-        with pytest.raises(StartupConflict, match='Broker subject conflicts'):
-            await bind_broker(db, config, upstream)
-        assert (await bind_broker(db, config, canonical))['broker_subject'] == canonical
-    async with s.maker() as db, db.begin(), scope(db, s.tenant):
-        row = (await db.execute(text("""SELECT entra_tenant_id,entra_account_id,oidc_upstream_subject
-            FROM startup_identity_bindings WHERE tenant_id=:tenant"""), {'tenant': s.tenant})).one()
-        assert tuple(row) == (None, None, uuid.UUID(upstream))
+        with pytest.raises(StartupConflict, match='TEST startup requires Plane'):
+            await reconcile(db, config)
+        with pytest.raises(StartupConflict, match='TEST startup requires Plane'):
+            await bind_broker(db, config, canonical)
+        async with scope(db, s.tenant):
+            assert await db.scalar(text('SELECT count(*) FROM startup_identity_bindings')) == 0
 
 
 async def test_startup_rollback_then_retry_and_no_email_takeover(startup):
