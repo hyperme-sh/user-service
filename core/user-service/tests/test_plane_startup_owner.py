@@ -311,7 +311,8 @@ def test_full_user_signed_startup_reads(staged, monkeypatch):
 @pytest.mark.parametrize("full", [False, True], ids=["staged", "full"])
 def test_control_key_is_current_member_only(staged, full):
     s = staged
-    client = full_user_client() if full else s.client
+    if full:
+        s.client = full_user_client()
     selection = dict(subject=owner.CONTROL_PERSON, tenant_id=owner.CONTROL, organization_id=str(owner.CONTROL_ORG))
     query = dict(s.query, **selection, generation=owner.CONTROL_GENERATION)
     headers = {**bearer(SECRET), "X-Tenant-ID": owner.CONTROL}
@@ -319,16 +320,16 @@ def test_control_key_is_current_member_only(staged, full):
                  user_id=owner.CONTROL_PERSON, startup_lease_id=None)
     for change in (dict(subject=owner.PERSON), dict(organization_id=str(owner.ORGANIZATION)),
                    dict(generation="startup-v1"), dict(scopes=["admin"]), dict(purpose="service")):
-        assert client.post(KEY, headers=headers, json=dict(query, **change)).status_code == 403
+        assert s.client.post(KEY, headers=headers, json=dict(query, **change)).status_code == 403
     assert not s.calls
     for operation in ("mint", "use", "read", "manage"):
         s.replies.append(httpx.Response(200, json=grant))
         body = dict(query, operation=operation, purpose=None if operation == "read" else "renter")
-        result = client.post(KEY, headers=headers, json=body).json()
+        result = s.client.post(KEY, headers=headers, json=body).json()
         assert result["allowed"] == (operation != "manage")
         assert result["org_admin"] is False
     for change in (dict(role="admin"), dict(can_purchase=True), dict(startup_lease_id=owner.LEASE)):
         s.replies.append(httpx.Response(200, json=dict(grant, **change)))
-        assert client.post(KEY, headers=headers, json=query).status_code == 503
+        assert s.client.post(KEY, headers=headers, json=query).status_code == 503
     s.replies.append(httpx.Response(200, content="null"))
-    assert client.post(KEY, headers=headers, json=query).status_code == 403
+    assert s.client.post(KEY, headers=headers, json=query).status_code == 403
