@@ -158,6 +158,12 @@ def test_current_tenant_switch_uses_only_verified_subject(monkeypatch, full):
     assert client.post(path, json=body).json() is None
     for _ in range(6):
         assert client.post(path, json=body).status_code == 503
+    monkeypatch.delenv("PLANE_SERVICE_URL")
+    assert "PLANE_SERVICE_URL" in client.post(path, json=body).json()["detail"]
+    monkeypatch.delenv("PLANE_USER_TENANT_SWITCH_TOKEN")
+    assert "PLANE_USER_TENANT_SWITCH_TOKEN" in client.post(path, json=body).json()["detail"]
+    monkeypatch.delenv("AUTH_IDENTITY_OWNER_TOKEN")
+    assert "AUTH_IDENTITY_OWNER_TOKEN" in client.post(path, json=body).json()["detail"]
     assert len(calls) == 8
 
 
