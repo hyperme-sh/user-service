@@ -21,3 +21,24 @@ def test_default_allowed_slugs_json_is_neutral():
 
     slugs = _slug_doc(default_allowed_slugs_path())
     assert slugs == ["example", "hyperme.sh"]
+
+def test_allowed_slugs_supports_multiple_packs_and_names_env_on_error(monkeypatch, tmp_path):
+    import json
+    import pytest
+    from user_service.startup_slug_allowlist import _slug_doc, resolve_allowed_slugs_paths
+
+    a = tmp_path / "a.json"
+    b = tmp_path / "b.json"
+    a.write_text(json.dumps({"slugs": ["tenant-a"]}), encoding="utf-8")
+    b.write_text(json.dumps({"slugs": ["tenant-b"]}), encoding="utf-8")
+    monkeypatch.setenv("USER_SERVICE_STARTUP_ALLOWED_SLUGS_PATH", json.dumps([str(a), str(b)]))
+    paths = resolve_allowed_slugs_paths()
+    assert len(paths) == 2
+    assert _slug_doc(paths[0]) == ["tenant-a"]
+    assert _slug_doc(paths[1]) == ["tenant-b"]
+
+    with pytest.raises(FileNotFoundError, match="USER_SERVICE_STARTUP_ALLOWED_SLUGS_PATH"):
+        _slug_doc(tmp_path / "missing.json")
+    monkeypatch.setenv("USER_SERVICE_STARTUP_ALLOWED_SLUGS_PATH", "[not-json")
+    with pytest.raises(ValueError, match="USER_SERVICE_STARTUP_ALLOWED_SLUGS_PATH"):
+        resolve_allowed_slugs_paths()
