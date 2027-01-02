@@ -1,4 +1,4 @@
-# Staged TEST tenant selection
+# TEST tenant selection
 
 Auth posts its verified user and target tenant to
 `/api/v1/internal/identity/tenant-switch-current` using the existing identity
@@ -11,6 +11,13 @@ Only the current Plane grant supplies roles, groups and permissions. User
 returns a null decision for nonmembers. A malformed or unavailable decision
 returns 503. No lookup is cached and login never provisions membership.
 Payment checks UUID budget creation and readback after Auth issues the session.
+
+Full User uses the same operation when the issuer is TEST and the target
+is the marketplace. This decision runs before opening the local identity
+transaction. Other targets and non-TEST issuers retain their existing tenant
+policy. A marketplace profile or network administrator role alone no longer
+produces a grant here. Plane requires active organization membership.
+The separate `tenant-switch` operation is unchanged.
 
 ## Historical tenant policies
 

@@ -25,7 +25,7 @@ class Command(BaseModel):
 def authenticate(request: Request):
     expected = os.environ.get('AUTH_IDENTITY_OWNER_TOKEN','')
     if not expected:
-        raise HTTPException(503,'Identity command credential is not configured')
+        raise HTTPException(503,'AUTH_IDENTITY_OWNER_TOKEN is not configured')
     if not hmac.compare_digest(request.headers.get('Authorization','').encode(),('Bearer '+expected).encode()):
         raise HTTPException(401,'Auth-service identity credential required')
 
@@ -37,6 +37,17 @@ async def execute(operation: Literal['enroll','tenant-switch','tenant-switch-cur
     from user_service.identity_wallet_bind import upsert_wallet_binding, get_wallet_binding
     if command.command_id is not None and operation != 'bind-wallet':
         raise HTTPException(422, 'Command ID is only supported for wallet binding')
+    if operation == 'tenant-switch-current':
+        from user_service import plane_host_setup as marketplace
+        if (os.getenv('KEYCLOAK_ISSUER') == marketplace.TEST_ISSUER
+                and str(command.tenant_id) == marketplace.TENANT):
+            if command.user is None:
+                raise HTTPException(422, 'Verified identity required')
+            body = marketplace.Switch(
+                tenant_id=marketplace.TENANT,
+                user=command.user.model_dump(mode='json', include={'sub', 'tenant_id'}),
+            )
+            return await marketplace.current(body, request)
     from user_service.authority_routes import enabled
     if operation in ('host-setup', 'host-scope', 'session-member'):
         if set(command.model_dump(exclude_none=True)) - {'subject', 'tenant_id'}:
