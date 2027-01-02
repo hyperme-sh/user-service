@@ -18,7 +18,7 @@ resolution-markers = [
 
 [manifest]
 overrides = [
-    { name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=c1bee2ef509ed713779d9bf940cb50d876f7b9d4" },
+    { name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=2920b00239d1e6ba59af89272bc20b19d18d6ef8" },
     { name = "controlplane-tenancy", git = "https://github.com/hyperme-sh/controlplane-tenancy.git?rev=54de47f3ebc1d32d563428be2c179938a3cf5b65" },
 ]
 
@@ -1012,7 +1012,7 @@ dependencies = [
 [[package]]
 name = "controlplane-identity"
 version = "0.16.2"
-source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=c1bee2ef509ed713779d9bf940cb50d876f7b9d4#c1bee2ef509ed713779d9bf940cb50d876f7b9d4" }
+source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=2920b00239d1e6ba59af89272bc20b19d18d6ef8#2920b00239d1e6ba59af89272bc20b19d18d6ef8" }
 dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
@@ -4152,7 +4152,7 @@ requires-dist = [
     { name = "controlplane-core", git = "https://github.com/hyperme-sh/controlplane-core.git?rev=v0.1.2" },
     { name = "controlplane-db", git = "https://github.com/hyperme-sh/controlplane-db.git?rev=v0.1.0" },
     { name = "controlplane-events", git = "https://github.com/hyperme-sh/controlplane-events.git?rev=v0.1.2" },
-    { name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=c1bee2ef509ed713779d9bf940cb50d876f7b9d4" },
+    { name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=2920b00239d1e6ba59af89272bc20b19d18d6ef8" },
     { name = "controlplane-tenancy", git = "https://github.com/hyperme-sh/controlplane-tenancy.git?rev=v0.14.0" },
     { name = "eth-account", specifier = ">=0.13.0" },
     { name = "eth-utils", specifier = ">=5.0.0" },
