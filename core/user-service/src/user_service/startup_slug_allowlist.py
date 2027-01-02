@@ -32,6 +32,41 @@ def resolve_allowed_slugs_path() -> Path:
     return default_allowed_slugs_path()
 
 
+_BACKFILL_GUC = "app.startup_allowlist_backfill"
+
+
+def grandfather_existing_startup_slugs(connection) -> None:
+    """Grandfather every distinct org slug before attaching the allowlist foreign key.
+
+    startup_organizations is under FORCE ROW LEVEL SECURITY, so a plain INSERT…SELECT
+    inside the SQL revision cannot see rows without tenant context. A temporary
+    permissive SELECT policy gated by a migration-only GUC is OR-ed with the tenant
+    policy for the duration of this backfill.
+    """
+    connection.execute(
+        text(
+            "CREATE POLICY startup_allowlist_backfill ON startup_organizations "
+            "FOR SELECT USING (current_setting(:guc, true) = '1')"
+        ),
+        {"guc": _BACKFILL_GUC},
+    )
+    try:
+        connection.execute(
+            text("SELECT set_config(:guc, '1', true)"),
+            {"guc": _BACKFILL_GUC},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO startup_organization_slug_allowlist (slug) "
+                "SELECT DISTINCT slug FROM startup_organizations "
+                "ON CONFLICT DO NOTHING"
+            )
+        )
+    finally:
+        connection.execute(text("DROP POLICY IF EXISTS startup_allowlist_backfill ON startup_organizations"))
+        connection.execute(text("SELECT set_config(:guc, '', true)"), {"guc": _BACKFILL_GUC})
+
+
 def sync_allowed_slugs(connection) -> None:
     """Upsert pack/platform slugs; safe to run on every startup (idempotent)."""
     for slug in _slug_doc(resolve_allowed_slugs_path()):
