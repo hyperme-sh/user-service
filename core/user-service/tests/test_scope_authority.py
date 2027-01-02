@@ -57,7 +57,6 @@ async def test_production_scope_routes_and_network_context_revocation(
                 "primary-admin",
                 "wrongadmin",
                 "s3r-network-admin",
-                "tw-network-admin",
                 "disabled-member",
                 "unassociated",
             ):
@@ -100,7 +99,7 @@ async def test_production_scope_routes_and_network_context_revocation(
                 assert (await client.get("/api/v1/authority/contexts")).status_code == 503
 
             actor = "network-admin"
-            for network in ("hyperme.sh", "s3r.ch", "tennesseewindage"):
+            for network in ("hyperme.sh", "s3r.ch", "tenant-example"):
                 result = await client.get("/api/v1/networks/" + network + "/authority")
                 assert result.status_code == (
                     200 if network == "hyperme.sh" else 403

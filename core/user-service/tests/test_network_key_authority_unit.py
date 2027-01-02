@@ -58,7 +58,7 @@ async def test_portal_media_key_authority_checks_each_scope(monkeypatch, change)
     from fastapi import HTTPException
 
     tenant = uuid4() if change == 'tenant' else owner.PORTAL_TEST_TENANT
-    network = 'tennesseewindage' if change == 'network' else 'hyperme.sh'
+    network = 'tenant-example' if change == 'network' else 'hyperme.sh'
     subject = {
         'fixture-member': 'c92fc0dd-c922-5c71-88da-bd91b38d14a4',
         'other-admin': str(uuid4()),

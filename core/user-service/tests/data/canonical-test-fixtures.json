@@ -14,8 +14,8 @@
       "admin": "s3r-network-admin"
     },
     {
-      "id": "tennesseewindage",
-      "admin": "tw-network-admin"
+      "id": "tenant-example",
+      "admin": "example-network-admin"
     }
   ],
   "tenants": [
@@ -90,20 +90,20 @@
       "tenant_context": null
     },
     {
-      "key": "tw-network-admin",
+      "key": "example-network-admin",
       "id": "c7cc2af6-0941-5c22-9a54-491adb2c4d3d",
-      "email": "admin@tennesseewindage.test",
+      "email": "admin@example.test",
       "enabled": true,
       "grants": [
         {
           "scope": "network",
-          "target": "tennesseewindage",
+          "target": "tenant-example",
           "role": "admin"
         }
       ],
       "can_purchase_leases": false,
       "host_owner": false,
-      "password_secret": "test-fixture-tw-network-admin-password",
+      "password_secret": "test-fixture-example-network-admin-password",
       "tenant_context": null
     },
     {

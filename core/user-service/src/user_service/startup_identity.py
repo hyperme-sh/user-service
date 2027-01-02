@@ -29,10 +29,10 @@ def require_site_owner(config, subject, mapping):
     if (not site_owner(config) or fingerprint(config) != mapping or not uuid.UUID(subject).int
             or str(uuid.UUID(subject)) != subject or config['owner']['network_id'] != 'hyperme.sh'
             or config['owner']['broker'] != {'issuer': SITE_ISSUER, 'audience': 'controlplane-frontend'}
-            or set(binding['organizations']) != {'fyberlabs'}
-            or binding['organizations']['fyberlabs']['roles'] != ['owner']
+            or len(binding['organizations']) != 1
+            or next(iter(binding['organizations'].values()))['roles'] != ['owner']
             or any(binding['platform_admin'].values()) or binding['keycloak_admin']['enabled']):
-        raise StartupConflict('Expected the verified production FyberLabs owner')
+        raise StartupConflict('Expected the verified production single-organization owner')
 
 
 def person_plan(config, binding, people, *, verified_subject=None):
@@ -208,14 +208,14 @@ async def reconcile(db, config, *, verified_subject=None, verified_mapping=None)
                 FROM organization_memberships m WHERE m.tenant_id=:tenant AND m.organization_id=:org AND m.user_id=:user''', params)
             if not member or member['role'] != params['role'] or not member['enabled'] or member['owner'] != ('owner' in roles):
                 raise StartupConflict('Startup membership differs from configured owner/admin grants')
-        if set(config['binding']['organizations']) == {'fyberlabs'}:
+        if len(config['binding']['organizations']) == 1:
             host_owner = await one(db, '''SELECT organization_id FROM authority_host_owners
                 WHERE tenant_id=:tenant AND user_id=:user FOR UPDATE''', params)
             if host_owner and host_owner['organization_id'] != params['org']:
-                raise StartupConflict('Configured FyberLabs host organization conflicts')
+                raise StartupConflict('Configured host organization conflicts')
             if host_owner is None:
                 if binding is not None:
-                    raise StartupConflict('Stored FyberLabs host organization is missing')
+                    raise StartupConflict('Stored host organization is missing')
                 await db.execute(text('''INSERT INTO authority_host_owners (tenant_id,organization_id,user_id)
                     VALUES (:tenant,:org,:user)'''), params)
         organizations.append({'slug':slug, 'id':str(params['org']), 'tenant_id':str(tenant), 'roles':roles})

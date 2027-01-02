@@ -15,6 +15,7 @@ def install(engine, *, synthetic=False):
     revisions = {
         '0003_startup': package.joinpath('startup_schema.sql').read_text(),
         '0004_startup_test_oidc': package.joinpath('startup_oidc_schema.sql').read_text(),
+        '0005_startup_slug_allowlist': package.joinpath('startup_slug_allowlist.sql').read_text(),
     }
     wanted = {name: hashlib.sha256(sql.encode()).hexdigest() for name, sql in revisions.items()}
     with engine.begin() as db:
@@ -30,6 +31,11 @@ def install(engine, *, synthetic=False):
             db.exec_driver_sql(sql)
             db.execute(text('INSERT INTO owner_startup_version VALUES (:revision,:digest)'),
                        {'revision': name, 'digest': wanted[name]})
+        present = {row[0] for row in db.execute(text('SELECT revision FROM owner_startup_version')).all()}
+        if '0005_startup_slug_allowlist' in present:
+            from user_service.startup_slug_allowlist import sync_allowed_slugs
+
+            sync_allowed_slugs(db)
 
 
 if __name__ == "__main__":

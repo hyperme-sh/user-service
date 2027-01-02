@@ -61,7 +61,7 @@ class SiteOwnerTests(unittest.IsolatedAsyncioTestCase):
         from user_service._startup_contract import binding_fingerprint
         self.config = json.loads((Path(__file__).parent/'startup-identity.json').read_text())
         binding = self.config['binding']
-        binding['organizations'] = {'fyberlabs': binding['organizations']['fyberlabs'] | {'roles': ['owner']}}
+        binding['organizations'] = {'example': binding['organizations']['example'] | {'roles': ['owner']}}
         binding['platform_admin'] = {'hyperme.sh': False, 'spanopticon': False}
         binding['keycloak_admin'] = {'realm': 'controlplane', 'enabled': False}
         binding['entra']['broker'] = 'microsoft-hyperme'
@@ -114,11 +114,11 @@ class ScopeConfigurationTests(unittest.IsolatedAsyncioTestCase):
         from user_service.startup_identity import prepare_scope
         from user_service._startup_contract import binding_fingerprint
         config=json.loads((Path(__file__).parent/'startup-identity.json').read_text())
-        config['binding']['organizations']['fyberlabs']['tenant_id']='00000000-0000-4000-8000-000000009999'
+        config['binding']['organizations']['example']['tenant_id']='00000000-0000-4000-8000-000000009999'
         config['binding_sha256']=binding_fingerprint(config['binding'])
         with self.assertRaises(StartupConflict):await prepare_scope(None,config)
 
-    async def test_first_fyberlabs_owner_gets_only_its_matching_host_binding(self):
+    async def test_first_example_owner_gets_only_its_matching_host_binding(self):
         from unittest.mock import AsyncMock, MagicMock
         from uuid import UUID
 
@@ -127,8 +127,8 @@ class ScopeConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
         config = json.loads((Path(__file__).parent / 'startup-identity.json').read_text())
         binding = config['binding']
-        owner = binding['organizations']['fyberlabs']
-        binding['organizations'] = {'fyberlabs': {**owner, 'roles': ['owner']}}
+        owner = binding['organizations']['example']
+        binding['organizations'] = {'example': {**owner, 'roles': ['owner']}}
         binding['platform_admin'] = {'spanopticon': False, 'hyperme.sh': False}
         binding['keycloak_admin'] = {'realm': 'controlplane', 'enabled': False}
         config['owner']['broker'] = {'issuer': 'https://auth.hyperme.sh/realms/controlplane',
@@ -149,7 +149,7 @@ class ScopeConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(inserts), 1)
         self.assertEqual(str(inserts[0][1]['org']), owner['organization_id'])
         self.assertEqual(str(inserts[0][1]['user']), result['person_id'])
-        self.assertEqual([org['slug'] for org in result['organizations']], ['fyberlabs'])
+        self.assertEqual([org['slug'] for org in result['organizations']], ['example'])
 
 
 class StoredSeaRefreshTests(unittest.TestCase):
@@ -203,7 +203,7 @@ class StoredSeaRefreshTests(unittest.TestCase):
         changes = {
             'entra': lambda c: c['binding']['entra'].__setitem__('object_id', '00000000-0000-4000-8000-000000009001'),
             'owner_email': lambda c: c['owner']['profile'].__setitem__('email', 'other-operator@example.invalid'),
-            'organization': lambda c: c['binding']['organizations']['fyberlabs'].__setitem__(
+            'organization': lambda c: c['binding']['organizations']['example'].__setitem__(
                 'organization_id', '00000000-0000-4000-8000-000000009002'),
         }
         for name, mutate in changes.items():
