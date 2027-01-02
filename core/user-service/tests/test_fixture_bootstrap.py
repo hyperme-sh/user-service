@@ -96,14 +96,14 @@ async def test_canonical_graph_has_no_implicit_network_admin_tenant_role(
             )
             assert await allowed(
                 db,
-                subject=accounts["primary-payer"]["id"],
+                subject=accounts["renter"]["id"],
                 action="lease.purchase",
                 tenant=tenants["active"],
                 organization=orgs["primary"],
             )
             assert not await allowed(
                 db,
-                subject=accounts["primary-payer"]["id"],
+                subject=accounts["renter"]["id"],
                 action="lease.purchase",
                 tenant=tenants["active"],
                 organization=orgs["other"],
@@ -438,7 +438,7 @@ async def test_enrollment_reads_existing_capabilities_without_granting_roles(
         async with async_sessionmaker(engine)() as db, db.begin():
             for actor, expected in [
                 ("host-owner", ("host", "renter")),
-                ("primary-payer", ("renter",)),
+                ("renter", ("renter",)),
                 ("unassociated", ()),
             ]:
                 result = await grant_held_roles(
@@ -471,7 +471,7 @@ async def test_configured_host_grant_requires_exact_owner_reservation(empty_auth
     accounts = {a["key"]: a for a in MANIFEST["accounts"]}
     tenant = uuid.UUID(next(t["id"] for t in MANIFEST["tenants"] if t["key"] == "active"))
     org = uuid.UUID(next(o["id"] for o in MANIFEST["organizations"] if o["key"] == "primary"))
-    actor = "primary-payer" if outcome == "not-host" else "host-owner"
+    actor = "renter" if outcome == "not-host" else "host-owner"
     subject = accounts[actor]["id"]
     calls = []
     def respond(request):
@@ -652,7 +652,7 @@ async def test_portal_controls_follow_current_org_billing_and_host_capabilities(
     try:
         async with maker() as db, db.begin():
             for key, pays, hosts in [
-                ("primary-payer", True, False),
+                ("renter", True, False),
                 ("host-owner", True, True),
                 ("primary-member", False, False),
                 ("disabled-member", False, False),
@@ -676,7 +676,7 @@ async def test_portal_controls_follow_current_org_billing_and_host_capabilities(
         # Plane reads committed grants on a separate connection.
         async with maker() as db, db.begin():
             actor = AuthMeResponse(
-                sub=accounts["primary-payer"]["id"], groups=["renter"]
+                sub=accounts["renter"]["id"], groups=["renter"]
             )
             assert not (await actor_portal_controls(db, tenant, actor)).can_checkout
     finally:
@@ -688,8 +688,8 @@ async def test_portal_controls_follow_current_org_billing_and_host_capabilities(
     [
         ("network-admin", "platform", "tenant.admin"),
         ("primary-admin", "profile", "organization.admin"),
-        ("primary-payer", "profile", "lease.purchase"),
-        ("primary-payer", "platform", "lease.purchase"),
+        ("renter", "profile", "lease.purchase"),
+        ("renter", "platform", "lease.purchase"),
     ],
 )
 async def test_stale_actor_cannot_use_scoped_authority_after_user_ban(
@@ -756,7 +756,7 @@ async def test_org_list_refuses_disabled_global_identity_with_stale_session(
     tenant = uuid.UUID(
         next(t["id"] for t in MANIFEST["tenants"] if t["key"] == "active")
     )
-    account = next(a for a in MANIFEST["accounts"] if a["key"] == "primary-payer")
+    account = next(a for a in MANIFEST["accounts"] if a["key"] == "renter")
     engine = create_async_engine(
         empty_authority_owner.url.set(drivername="postgresql+asyncpg")
     )
@@ -888,7 +888,7 @@ async def test_billing_context_and_operator_use_current_owner_graph(
         next(t["id"] for t in MANIFEST["tenants"] if t["key"] == "active")
     )
     orgs = {o["key"]: o["id"] for o in MANIFEST["organizations"]}
-    actor = "primary-payer"
+    actor = "renter"
     engine = create_async_engine(
         empty_authority_owner.url.set(drivername="postgresql+asyncpg"),
         pool_size=1, max_overflow=0, pool_timeout=2,
@@ -952,7 +952,7 @@ async def test_billing_context_and_operator_use_current_owner_graph(
                         "/api/v1/authority/billing-context", headers=headers, json=body
                     )
                 ).status_code == 403
-            actor = "primary-payer"
+            actor = "renter"
             async with maker() as db, db.begin(), scope(db, tenant):
                 await db.execute(
                     text(
@@ -1005,7 +1005,7 @@ async def test_billing_context_and_operator_use_current_owner_graph(
                     "/api/v1/authority/identity-context", headers=headers, json=body
                 )
                 assert admin.status_code == 200
-                actor = "primary-payer"
+                actor = "renter"
             async with maker() as db, db.begin(), scope(db):
                 await db.execute(
                     text(
@@ -1019,7 +1019,7 @@ async def test_billing_context_and_operator_use_current_owner_graph(
                 )
             ).status_code == 403
             app.dependency_overrides[get_access_token_claims] = issuer_claims
-            actor = "other-payer"
+            actor = "independent-renter"
             result = await client.post(
                 "/api/v1/authority/billing-context", headers=headers, json=body
             )
@@ -1076,7 +1076,7 @@ async def test_billing_context_and_operator_use_current_owner_graph(
 
             monkeypatch.setenv("ACCOUNT_CLOSURE_REQUESTS_ENABLED", "true")
             confirmation = OperatorClosureConfirmation(
-                confirmation="CLOSE MY ACCOUNT", subject=accounts["primary-payer"]["id"]
+                confirmation="CLOSE MY ACCOUNT", subject=accounts["renter"]["id"]
             )
             for operation in [
                 account_closure.request_operator_closure(
@@ -1084,7 +1084,7 @@ async def test_billing_context_and_operator_use_current_owner_graph(
                 ),
                 account_closure.operator_closure_status(
                     request("network-admin"),
-                    subject=accounts["primary-payer"]["id"],
+                    subject=accounts["renter"]["id"],
                     session=db,
                 ),
             ]:
@@ -1148,7 +1148,7 @@ async def test_auth_scope_adapter_uses_only_canonical_graph(
                 ("primary-admin", "primary", "active", True),
                 ("other-admin", "other", "active", True),
                 ("other-admin", "primary", "active", False),
-                ("primary-payer", "other", "active", False),
+                ("renter", "other", "active", False),
                 ("disabled-member", "primary", "active", False),
                 ("unassociated", "primary", "active", False),
                 ("wrongadmin", "primary", "active", False),
