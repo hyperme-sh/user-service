@@ -48,8 +48,8 @@ def install(engine):
             is None
         ):
             raise ValueError("Install the User owner baseline first")
-        # Legacy Infra bootstrap requires the original baseline identity.
-        baseline = "440fb48049959f5b3a8338ec0ba21e32b91e6ec23628e5bcc7191092b12b2e03"
+        # Match the disposable owner fixture including the common schema.
+        baseline = "829629fee10adf77e7e04382977b8eaf6e1bdf1676281fc196fa382ea3adc9ae"
         if db.execute(
             text("SELECT revision,sha256 FROM owner_schema_version")
         ).all() != [("0001_owner_schema", baseline)]:
