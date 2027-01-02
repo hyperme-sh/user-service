@@ -141,7 +141,7 @@
       "tenant_context": "active"
     },
     {
-      "key": "primary-payer",
+      "key": "renter",
       "id": "305c5037-e850-5069-a782-b65ff6320d80",
       "email": "renter@test.hyperme.sh",
       "enabled": true,
@@ -209,7 +209,7 @@
       "tenant_context": "active"
     },
     {
-      "key": "other-payer",
+      "key": "independent-renter",
       "id": "d87d5b92-e1a6-5e3a-8289-e791a61da221",
       "email": "otherpayer@test.hyperme.sh",
       "enabled": true,

@@ -110,7 +110,7 @@ async def test_scoped_profile_rechecks_identity_bans_and_selection(empty_authori
     own_app.state.session_maker = maker
     accounts = {a["key"]: a for a in MANIFEST["accounts"]}
     tenant = uuid.UUID(next(t["id"] for t in MANIFEST["tenants"] if t["key"] == "active"))
-    actor = "primary-payer"
+    actor = "renter"
     token_claims = {
         "scope_version": 1, "tenant_id": str(tenant), "network_id": "hyperme.sh",
         "spanopticon_auth": "tenant_session", "scope_kind": "network",
