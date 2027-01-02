@@ -40,7 +40,7 @@ async def lookup(body: Query,request: Request,response: Response):
         os.getenv("KEYCLOAK_ISSUER") == TEST_ISSUER
         and body.generation in ("startup-v1", plane_startup_owner.CONTROL_GENERATION)
     ):
-        return await plane_startup_owner.key_authority(body, request)
+        return await plane_startup_owner.startup_key_authority(body, request)
     async with request.app.state.session_maker() as session,session.begin():
         await session.execute(text('SET TRANSACTION READ ONLY'))
         if body.generation == 'startup-v1':

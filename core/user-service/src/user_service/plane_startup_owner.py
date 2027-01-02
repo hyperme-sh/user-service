@@ -222,6 +222,12 @@ async def capabilities(request: Request):
 async def key_authority(body: key_facts.Query, request: Request):
     if plane_key_owner.production():
         return await plane_key_owner.lookup(body, request)
+    return await startup_key_authority(body, request)
+
+
+async def startup_key_authority(body: key_facts.Query, request: Request):
+    if plane_key_owner.production():
+        raise unavailable()
     control = control_selection(body)
     credential = authorize(request, KEYS, tenant=CONTROL if control else TENANT)
     generation = CONTROL_GENERATION if control else "startup-v1"

@@ -217,6 +217,9 @@ def test_full_user_startup_key_refusals(staged, monkeypatch):
     headers = {**bearer(SECRET), "X-Tenant-ID": owner.TENANT}
     for change in (dict(purpose="service"), dict(subject=str(uuid4())), dict(scopes=["admin"])):
         assert client.post(KEY, headers=headers, json=dict(staged.query, **change)).status_code == 403
+    with monkeypatch.context() as mixed:
+        mixed.setenv("API_KEYS_AUTHORITY_GENERATION", "production-v1")
+        assert client.post(KEY, headers=headers, json=staged.query).status_code == 503
     monkeypatch.delenv("KEYCLOAK_ISSUER")
     assert client.post(KEY, headers=headers, json=staged.query).status_code == 503
     monkeypatch.setenv("KEYCLOAK_ISSUER", "https://other.invalid")

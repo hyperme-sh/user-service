@@ -112,7 +112,8 @@ membership from Plane on each request. Only the declared owner's
 Mint, use and management require a current admin membership in the
 declared hyperme.sh organization and the existing ended TEST lease.
 A missing or incorrect TEST issuer cannot fall back to a local startup grant
-for this tenant. Prepare that lease before issuing the key. User strips the private lease
+for this tenant. Full User refuses these TEST requests if the production
+authority generation is configured. Prepare that lease before issuing the key. User strips the private lease
 field from Auth scope responses and refuses purchase-enabled memberships. No network,
 service or deployment key permissions are available here. The staged
 process still reports partial readiness.
