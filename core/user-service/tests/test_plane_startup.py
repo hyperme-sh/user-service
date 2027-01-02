@@ -93,7 +93,8 @@ def test_host_probe_rejects_constant_and_changed_membership(monkeypatch):
         probe.check(lambda *_: next(answers))
 
 
-def test_current_tenant_switch_uses_only_verified_subject(monkeypatch):
+@pytest.mark.parametrize("full", [False, True], ids=["staged", "full"])
+def test_current_tenant_switch_uses_only_verified_subject(monkeypatch, full):
     import hashlib
     import json
     from uuid import uuid4
@@ -132,22 +133,32 @@ def test_current_tenant_switch_uses_only_verified_subject(monkeypatch):
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(answer), **kw))
     path = "/api/v1/internal/identity/tenant-switch-current"
     body = dict(tenant_id=TENANT, user=dict(sub=subject, roles=["admin"], groups=["host"], tenant_id=None))
-    with TestClient(create_app()) as client:
-        monkeypatch.setenv("PLANE_USER_TENANT_SWITCH_TOKEN", auth)
-        assert client.post(path, json=body).status_code == 503
-        monkeypatch.setenv("PLANE_USER_TENANT_SWITCH_TOKEN", plane)
-        assert client.post(path, json=body).status_code == 401
-        client.headers["Authorization"] = "Bearer " + auth
-        assert client.post(path, json=body, headers={"X-Tenant-ID": str(uuid4())}).status_code == 403
+    if full:
+        from sqlalchemy.ext.asyncio import async_sessionmaker
+        from user_service.app import create_app as full_app
+
+        app = full_app()
+        app.state.session_maker = async_sessionmaker()
+    else:
+        app = create_app()
+    # Leave lifespan off so the full app cannot connect to a local database.
+    client = TestClient(app)
+    monkeypatch.setenv("PLANE_USER_TENANT_SWITCH_TOKEN", auth)
+    assert client.post(path, json=body, headers={"Authorization": "Bearer " + auth}).status_code == 503
+    monkeypatch.setenv("PLANE_USER_TENANT_SWITCH_TOKEN", plane)
+    assert client.post(path, json=body).status_code == 401
+    client.headers["Authorization"] = "Bearer " + auth
+    assert client.post(path, json=body, headers={"X-Tenant-ID": str(uuid4())}).status_code == 403
+    if not full:
         assert client.post(path, json=body | {"tenant_id": str(uuid4())}).status_code == 403
-        assert client.post(path, json=body | {"user": dict(sub=subject, tenant_id=str(uuid4()))}).status_code == 403
-        assert not calls
-        reply = client.post(path, json=body)
-        assert reply.json() == grant and reply.headers["cache-control"] == "no-store"
-        assert client.post(path, json=body).json() is None
-        for _ in range(6):
-            assert client.post(path, json=body).status_code == 503
-        assert len(calls) == 8
+    assert client.post(path, json=body | {"user": dict(sub=subject, tenant_id=str(uuid4()))}).status_code == 403
+    assert not calls
+    reply = client.post(path, json=body)
+    assert reply.json() == grant and reply.headers["cache-control"] == "no-store"
+    assert client.post(path, json=body).json() is None
+    for _ in range(6):
+        assert client.post(path, json=body).status_code == 503
+    assert len(calls) == 8
 
 
 def test_closure_routes_retain_owner_authorization(monkeypatch):
