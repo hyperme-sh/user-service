@@ -43,12 +43,12 @@ def grandfather_existing_startup_slugs(connection) -> None:
     permissive SELECT policy gated by a migration-only GUC is OR-ed with the tenant
     policy for the duration of this backfill.
     """
+  # DDL policy expressions cannot use server-side bind parameters (psycopg3).
     connection.execute(
         text(
             "CREATE POLICY startup_allowlist_backfill ON startup_organizations "
-            "FOR SELECT USING (current_setting(:guc, true) = '1')"
+            f"FOR SELECT USING (current_setting('{_BACKFILL_GUC}', true) = '1')"
         ),
-        {"guc": _BACKFILL_GUC},
     )
     try:
         connection.execute(
