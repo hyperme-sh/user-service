@@ -57,6 +57,16 @@ history still require the full service. Keep both tokens unset until the
 authority data, grants and private HTTPS path are ready. The
 [TEST spec](https://github.com/hyperme-sh/spanopticon/pull/254) remains draft.
 
+## Marketplace Host reads in full User
+
+With the TEST issuer, full User answers Auth’s `host-setup` and `host-scope`
+identity requests through Plane’s [marketplace membership check](https://github.com/hyperme-sh/plane/issues/100).
+The caller uses `AUTH_IDENTITY_OWNER_TOKEN`. User sends `PLANE_USER_HOST_SETUP_TOKEN`
+to Plane. Only the marketplace tenant is supported for these TEST requests.
+Setup returns the user ID. Scope also returns the bound organization ID.
+A missing grant returns null and a failed lookup returns 503. Neither path
+opens a local session. Non-TEST deployments keep their existing handlers.
+
 ## Signed TEST startup reads in full User
 
 For the fixed TEST owner with a signed `startup-v1` session, full User

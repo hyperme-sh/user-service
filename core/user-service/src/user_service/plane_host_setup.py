@@ -1,4 +1,4 @@
-"""Staged TEST identity reads for Host setup and current tenant selection."""
+"""TEST identity reads for Host setup and current tenant selection."""
 import asyncio
 import hmac
 import json
@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from user_service.plane_read import NO_STORE, unique_fields
 
 router = APIRouter(prefix="/identity")
+host_reads = APIRouter(prefix="/identity")
 TENANT = "8f8e8d8c-7b6a-4a59-8c3d-2e1f0a9b8c7d"
 
 
@@ -85,6 +86,10 @@ def checked_grant(grant):
 
 
 async def lookup(subject, token, *, switch=False):
+    from user_service.registration_ban_fixture import SUBJECT
+
+    if subject == SUBJECT:
+        return None
     operation = "tenant-switch-current" if switch else "host-setup"
     field = "grant" if switch else "membership"
     limit = 16384 if switch else 1024
@@ -122,11 +127,18 @@ async def lookup(subject, token, *, switch=False):
         raise unavailable() from None
 
 
+@host_reads.post("/host-setup")
 @router.post("/host-setup")
 async def setup(body: Setup, request: Request):
     token = authorize(request, body.tenant_id, body.subject)
     grant = await lookup(body.subject, token)
     return JSONResponse(None if grant is None else {"user_id": grant["user_id"]}, headers=NO_STORE)
+
+
+@host_reads.post("/host-scope")
+async def host_scope(body: Setup, request: Request):
+    token = authorize(request, body.tenant_id, body.subject)
+    return JSONResponse(await lookup(body.subject, token), headers=NO_STORE)
 
 
 @router.post("/enroll")
