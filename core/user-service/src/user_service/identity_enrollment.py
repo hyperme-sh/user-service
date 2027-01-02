@@ -245,6 +245,10 @@ async def _require_tenant(session: AsyncSession, tenant_id: uuid.UUID) -> Tenant
 async def _bound_wallet(
     session: AsyncSession, keycloak_sub: str
 ) -> str | None:
+    from user_service.plane_wallet import active, lookup
+    if active():
+        binding = await lookup(keycloak_sub)
+        return binding["wallet_address"] if binding else None
     found = await session.execute(
         select(UserWalletBinding.wallet_address).where(
             UserWalletBinding.keycloak_sub == keycloak_sub

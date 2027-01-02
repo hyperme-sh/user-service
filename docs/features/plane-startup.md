@@ -224,8 +224,17 @@ an error before reading credentials. Infra's legacy identity bootstrap still
 calls the Python installers directly while that path moves to Plane.
 
 Plane migration 0078 provisions wallet command outcomes. User no longer
-ships the wallet schema installer. Existing full workers still use local
-wallet transactions and require the existing table and its retained results.
+ships the wallet schema installer. With the TEST issuer, staged and full User send Auth’s `get-wallet` and
+`bind-wallet` requests to the [Plane wallet API](https://github.com/hyperme-sh/plane/pull/314).
+Enrollment reads the same binding by verified subject. The private HTTPS
+origin and separate `PLANE_USER_WALLET_READ_TOKEN` and
+`PLANE_USER_WALLET_WRITE_TOKEN` are required. No tenant header is sent.
+The contract version describes configured command support, not live database
+health. Plane owns command replay. User forwards the original address and
+command ID and does not retry uncertain writes or fall back to local storage.
+
+Deploy Plane with its authoritative TEST bindings and command outcomes before
+switching User. Non-TEST workers retain the existing transaction path.
 
 [Plane migration 0053](https://github.com/hyperme-sh/plane/blob/main/products/hypermesh/src/hypermesh_service/migrations/0053.sql)
 owns the identity baseline and scope tables. User no longer includes the

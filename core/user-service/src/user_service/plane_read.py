@@ -77,7 +77,7 @@ async def plane_post(query, caller, *, operation, token_env_var, unavailable, er
         headers = {"Authorization": "Bearer " + token, "Accept-Encoding": "identity"}
         if operation == "tenant-profiles":
             headers["X-Tenant-IDs"] = ",".join(query["tenant_ids"])
-        else:
+        elif operation not in ("wallet-binding", "wallet-binding/bind"):
             headers["X-Tenant-ID"] = query["tenant_id"]
         if operator_session is not None:
             allowed = {
