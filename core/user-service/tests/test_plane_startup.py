@@ -214,6 +214,10 @@ def test_full_test_host_reads_use_plane_without_a_database(monkeypatch, operatio
     assert client.post(path, json=query).json() is None
     assert client.post(path, json=query).status_code == 503
     assert client.post(path, json=query).status_code == 503
+    monkeypatch.delenv("HYPERMESH_PLANE_URL")
+    monkeypatch.delenv("PLANE_SERVICE_URL", raising=False)
+    assert "HYPERMESH_PLANE_URL" in client.post(path, json=query).json()["detail"]
     monkeypatch.delenv("PLANE_USER_HOST_SETUP_TOKEN")
+    assert "PLANE_USER_HOST_SETUP_TOKEN" in client.post(path, json=query).json()["detail"]
     assert client.post(path, json=query).status_code == 503
     assert len(calls) == 4
