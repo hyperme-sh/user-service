@@ -2,15 +2,13 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
+from importlib.resources import files
 
 from sqlalchemy import text
 
 
 def test_startup_slug_allowlist_sql_grandfathers_existing_slugs():
-    sql = Path(__file__).resolve().parents[1].joinpath(
-        "src/user_service/startup_slug_allowlist.sql"
-    ).read_text(encoding="utf-8")
+    sql = (files("user_service") / "startup_slug_allowlist.sql").read_text(encoding="utf-8")
     assert "SELECT DISTINCT slug FROM startup_organizations" in sql
     assert "DROP CONSTRAINT IF EXISTS startup_organizations_slug_check" in sql
     assert re.search(r"\bDELETE\s+FROM\b", sql, re.IGNORECASE) is None
