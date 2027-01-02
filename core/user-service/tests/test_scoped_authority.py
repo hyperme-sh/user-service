@@ -823,16 +823,17 @@ async def test_startup_concurrent_creation_and_broker_replay(startup):
     results = await asyncio.gather(*(run() for _ in range(8)))
     assert all(result == results[0] for result in results)
     result = results[0]
-    assert [o['slug'] for o in result['organizations']] == sorted(config['binding']['organizations'])
-    assert len({o['id'] for o in result['organizations']}) == 3
+    org_slugs = sorted(config['binding']['organizations'])
+    assert [o['slug'] for o in result['organizations']] == org_slugs
+    assert len({o['id'] for o in result['organizations']}) == len(org_slugs)
     for _ in range(2):
         async with s.maker() as db, db.begin():
             bound = await bind_broker(db, config, result['person_id'])
             assert bound['broker_subject'] == result['person_id']
     async with s.maker() as db, db.begin(), scope(db, s.tenant):
         assert await db.scalar(text('SELECT count(*) FROM startup_identity_bindings')) == 1
-        assert await db.scalar(text('SELECT count(*) FROM startup_organizations')) == 3
-        assert await db.scalar(text('SELECT count(*) FROM startup_organization_owners')) == 3
+        assert await db.scalar(text('SELECT count(*) FROM startup_organizations')) == len(org_slugs)
+        assert await db.scalar(text('SELECT count(*) FROM startup_organization_owners')) == len(org_slugs)
         assert await db.scalar(text('SELECT count(*) FROM organizations WHERE id=:id'), {'id':s.org}) == 1
     assert (await run())['broker_subject'] == result['person_id']
     from user_service.scope_adapter import check as scope_check

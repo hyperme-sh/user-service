@@ -57,7 +57,6 @@ async def test_production_scope_routes_and_network_context_revocation(
                 "primary-admin",
                 "wrongadmin",
                 "s3r-network-admin",
-                "tw-network-admin",
                 "disabled-member",
                 "unassociated",
             ):

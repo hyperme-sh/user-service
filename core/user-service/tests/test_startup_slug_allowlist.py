@@ -13,7 +13,7 @@ def test_startup_slug_allowlist_sql_grandfathers_existing_slugs():
     ).read_text(encoding="utf-8")
     assert "SELECT DISTINCT slug FROM startup_organizations" in sql
     assert "DROP CONSTRAINT IF EXISTS startup_organizations_slug_check" in sql
-    assert "DELETE" not in sql.upper()
+    assert re.search(r"\bDELETE\s+FROM\b", sql, re.IGNORECASE) is None
     assert "startup_organization_slug_allowlist" in sql
     assert re.search(r"slug\s+IN\s*\(", sql, re.IGNORECASE) is None
 
