@@ -6,7 +6,7 @@ import secrets
 import stat
 
 from sqlalchemy import text
-from user_service.fixture_bootstrap import validate, identifier
+from historical_fixtures.fixture_bootstrap import validate, identifier
 from user_service.operator_output import open_private_output_parent as open_journal_directory
 
 

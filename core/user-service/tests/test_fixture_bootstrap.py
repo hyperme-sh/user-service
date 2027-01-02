@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
-from user_service.fixture_bootstrap import seed, identifier
+from historical_fixtures.fixture_bootstrap import seed, identifier
 from user_service.scoped_authority import allowed
 
 DATA = (Path(__file__).parent / "data/canonical-test-fixtures.json").read_bytes()
@@ -1248,7 +1248,7 @@ def test_successor_requires_exact_seed_and_packaged_contract(monkeypatch):
 
 def test_product_tenant_adoption_is_atomic_and_repeatable(empty_authority_owner):
     from historical_tenant_topology import _install
-    from user_service.fixture_bootstrap import S3RCH_TEST_TENANT
+    from historical_fixtures.fixture_bootstrap import S3RCH_TEST_TENANT
 
     engine = empty_authority_owner
     baseline = bootstrap(engine)["manifest_sha256"]
@@ -1267,7 +1267,7 @@ def test_product_tenant_adoption_is_atomic_and_repeatable(empty_authority_owner)
 @pytest.mark.parametrize("recreation", [1, 2])
 async def test_recreated_owner_oauth_grants(empty_authority_owner, recreation):
     manifest = json.loads(DATA)
-    from user_service.fixture_bootstrap import S3RCH_TEST_TENANT
+    from historical_fixtures.fixture_bootstrap import S3RCH_TEST_TENANT
     manifest["tenants"].append(S3RCH_TEST_TENANT)
     manifest["organizations"].append({"key": "s3rch-primary", "id": str(identifier("test","s3rch-org")), "tenant":"s3rch"})
     manifest["main_organizations"] = {"active": "primary", "isolation": "isolated", "s3rch":"s3rch-primary"}

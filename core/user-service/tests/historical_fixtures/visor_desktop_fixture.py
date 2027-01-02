@@ -5,7 +5,7 @@ import uuid
 
 from sqlalchemy import text
 
-from user_service.fixture_bootstrap import S3RCH_TEST_TENANT, identifier, validate
+from historical_fixtures.fixture_bootstrap import S3RCH_TEST_TENANT, identifier, validate
 from user_service.fixture_topology import plan as plan_topology
 from user_service.fixture_topology import startup_nightly_tenant
 

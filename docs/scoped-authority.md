@@ -46,21 +46,10 @@ tenant administration; an org admin's role is not a tenant-wide admin role.
 
 ## Fresh TEST bootstrap
 
-The Infra repository owns `config/test-fixtures.json`. The bootstrap consumes its
-exact SHA-256 and a provider inventory with issuer, generation and every configured
-account's actual UUID, email and enabled state. Provider inventory must come from
-the new identity provider; a test-generated inventory is not live acceptance.
-
-The standalone authority migration command has been retired. Plane owns
-migrations. The legacy Infra bootstrap still verifies the immutable baseline
-and checks the recorded authority schema digest on replay.
-
-Run `python -m user_service.fixture_bootstrap --help` for explicit generation,
-manifest, provider inventory, source SHA, private database URL and receipt paths.
-The seed is one transaction and refuses an existing tenant, platform identity or
-fixture generation. It never repairs a running account's role. Network admins
-receive no implicit tenant profile. Hosting resolves to the configured host owner's
-organization; login/enrollment cannot create replacement organizations or roles.
+Plane owns migrations and TEST startup memberships. The historical User seed
+runs only in disposable test databases. See [retired fixture commands](features/plane-startup.md#retired-test-fixture-commands).
+Network admins receive no implicit tenant profile. Login and enrollment
+cannot create replacement organizations or roles.
 
 Runtime credentials must be separate from bootstrap/migration credentials. They
 must not own/create schema objects, inherit privileged roles, or modify configured

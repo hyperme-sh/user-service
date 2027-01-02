@@ -6,7 +6,7 @@ import uuid
 
 from sqlalchemy import inspect, text
 
-from user_service.fixture_bootstrap import insert_tenant
+from historical_fixtures.fixture_bootstrap import insert_tenant
 from user_service.fixture_topology import ADDITION, plan, scope, sha
 
 
