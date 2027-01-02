@@ -117,6 +117,11 @@ field from Auth scope responses and refuses purchase-enabled memberships. No net
 service or deployment key permissions are available here. The staged
 process still reports partial readiness.
 
+For the separate Gateway control TEST tenant, both modes require the fixed
+`gateway-control-v1` subject, organization and current member grant. This
+allows inventory reads and renter key mint and use only. Management,
+admin rights, purchase permission and a startup lease are refused.
+
 With `USER_SCOPED_AUTHORITY_REQUIRED=1` and Auth tenant-session verification
 configured, `POST /api/v1/authority/identity-context` verifies the signed
 hyperme.sh organization session and rechecks current membership through
